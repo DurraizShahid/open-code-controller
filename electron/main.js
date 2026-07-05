@@ -3,11 +3,92 @@ const path = require('path');
 const { OpenCodeManager } = require('./opencode-manager');
 const { PromptQueue } = require('./queue');
 const { TemplateEngine } = require('./template-engine');
+const { VpnManager } = require('./vpn-manager');
+const { ApiServer } = require('./api-server');
 
 let mainWindow;
+let vpnManager = null;
+let apiServer = null;
+const API_PORT = 4097;
+
 const opencodeManager = new OpenCodeManager();
 const promptQueue = new PromptQueue(opencodeManager);
 const templateEngine = new TemplateEngine();
+
+// --- Token Exhaustion → VPN Auto-Switch Wiring ---
+
+async function initVpnManager() {
+  vpnManager = new VpnManager();
+  const detected = await vpnManager.detect();
+  // Sync VPN manager reference to API server (may have been started before detection)
+  if (apiServer) {
+    apiServer.vpnManager = vpnManager;
+  }
+  if (detected) {
+    vpnManager.startMonitoring(10000);
+    // When token exhaustion is detected, automatically switch VPN
+    opencodeManager.tokenMonitor.on('tokens_exhausted', async (detail) => {
+      console.log('[main] Token exhaustion detected, triggering VPN switch...');
+      // Wait a moment for the queue to fully pause
+      await new Promise(r => setTimeout(r, 2000));
+      try {
+        const ok = await vpnManager.switchServer({ forceNewConfig: true, timeoutMs: 45000 });
+        if (ok) {
+          console.log('[main] VPN switch complete, resuming queue...');
+          // Let the new connection stabilize
+          await new Promise(r => setTimeout(r, 5000));
+          // Reset token state and unpause the queue — the running start() loop
+          // will automatically continue from the current index.
+          promptQueue.resumeAfterTokenReset();
+          console.log('[main] Queue resumed from where it left off');
+        } else {
+          console.warn('[main] VPN switch failed, queue remains paused');
+        }
+      } catch (err) {
+        console.error('[main] VPN switch failed:', err.message);
+      }
+    });
+    console.log('[main] Proton VPN detected, auto-switch on token exhaustion enabled');
+  } else {
+    console.log('[main] Proton VPN not installed, VPN auto-switch disabled');
+  }
+}
+
+/**
+ * Start the embedded REST API server.
+ */
+async function startApiServer() {
+  apiServer = new ApiServer({
+    opencodeManager,
+    promptQueue,
+    templateEngine,
+    vpnManager,
+    port: API_PORT,
+  });
+  try {
+    await apiServer.start();
+    console.log(`[main] REST API server started on http://localhost:${API_PORT}`);
+  } catch (err) {
+    console.warn('[main] Failed to start REST API server:', err.message);
+  }
+}
+
+/**
+ * Stop the embedded REST API server.
+ */
+function stopApiServer() {
+  if (apiServer) {
+    apiServer.stop();
+    apiServer = null;
+  }
+}
+
+// Initialize after app is ready
+app.whenReady().then(() => {
+  createWindow();
+  startApiServer();
+  initVpnManager().catch(err => console.warn('[main] VPN init error:', err.message));
+});
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -28,10 +109,9 @@ function createWindow() {
   }
 }
 
-app.whenReady().then(createWindow);
-
 app.on('window-all-closed', () => {
   opencodeManager.stopServer();
+  stopApiServer();
   if (process.platform !== 'darwin') app.quit();
 });
 
@@ -105,6 +185,13 @@ ipcMain.handle('dialog:open-file', async () => {
   return result;
 });
 
+ipcMain.handle('dialog:open-directory', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    properties: ['openDirectory']
+  });
+  return result;
+});
+
 // Skills, Agents, Tools IPC Handlers
 ipcMain.handle('opencode:list-skills', async () => {
   try {
@@ -138,6 +225,51 @@ ipcMain.handle('queue:set-config', async (event, config) => {
 
 ipcMain.handle('queue:get-config', async () => {
   return promptQueue.getDefaultConfig();
+});
+
+// Token exhaustion monitoring
+ipcMain.handle('token:get-status', async () => {
+  return {
+    server: opencodeManager.getTokenState(),
+    queue: {
+      tokenExhausted: promptQueue.tokenExhausted,
+      tokenErrorDetail: promptQueue.tokenErrorDetail
+    }
+  };
+});
+
+ipcMain.handle('token:reset', async () => {
+  opencodeManager.resetTokenState();
+  promptQueue.resumeAfterTokenReset();
+  return { success: true };
+});
+
+// VPN Control
+ipcMain.handle('vpn:status', async () => {
+  if (!vpnManager) return { installed: false, connected: false, switching: false };
+  return vpnManager.getStatus();
+});
+
+ipcMain.handle('vpn:switch', async () => {
+  if (!vpnManager) return { success: false, error: 'VPN not available' };
+  try {
+    const ok = await vpnManager.switchServer({ forceNewConfig: true, timeoutMs: 45000 });
+    return { success: ok };
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('vpn:disconnect', async () => {
+  if (!vpnManager) return { success: false, error: 'VPN not available' };
+  const ok = await vpnManager.disconnect();
+  return { success: ok };
+});
+
+ipcMain.handle('vpn:reconnect', async () => {
+  if (!vpnManager) return { success: false, error: 'VPN not available' };
+  const ok = await vpnManager.reconnect();
+  return { success: ok };
 });
 
 // Template Engine IPC Handlers

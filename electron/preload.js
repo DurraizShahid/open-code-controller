@@ -1,6 +1,34 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+/**
+ * Make a fetch request to the embedded REST API server.
+ * Falls back gracefully if the server is unreachable.
+ */
+async function apiFetch(method, path, body = null) {
+  const baseUrl = `http://localhost:4097`;
+  const opts = {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+  };
+  if (body && method !== 'GET') {
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch(`${baseUrl}${path}`, opts);
+  const data = await res.json();
+  if (!res.ok) {
+    const err = new Error(data?.error?.message || `API ${method} ${path} failed`);
+    err.status = res.status;
+    err.code = data?.error?.code;
+    err.data = data;
+    throw err;
+  }
+  return data;
+}
+
 contextBridge.exposeInMainWorld('electronAPI', {
+  // --- API Server info ---
+  getApiBaseUrl: () => 'http://localhost:4097',
+  apiFetch: (method, path, body) => apiFetch(method, path, body),
   // OpenCode Server
   startServer: (config) => ipcRenderer.invoke('opencode:start-server', config),
   stopServer: () => ipcRenderer.invoke('opencode:stop-server'),
@@ -18,6 +46,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Dialogs
   openFileDialog: () => ipcRenderer.invoke('dialog:open-file'),
+  openDirectoryDialog: () => ipcRenderer.invoke('dialog:open-directory'),
 
   // OpenCode Skills, Agents, Tools
   listSkills: () => ipcRenderer.invoke('opencode:list-skills'),
@@ -27,6 +56,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Queue Configuration (agent, model, tools, skills)
   setQueueConfig: (config) => ipcRenderer.invoke('queue:set-config', config),
   getQueueConfig: () => ipcRenderer.invoke('queue:get-config'),
+
+  // Token/Quota Monitoring
+  getTokenStatus: () => ipcRenderer.invoke('token:get-status'),
+  resetTokenStatus: () => ipcRenderer.invoke('token:reset'),
+
+  // VPN Control
+  getVpnStatus: () => ipcRenderer.invoke('vpn:status'),
+  switchVpn: () => ipcRenderer.invoke('vpn:switch'),
+  disconnectVpn: () => ipcRenderer.invoke('vpn:disconnect'),
+  reconnectVpn: () => ipcRenderer.invoke('vpn:reconnect'),
 
   // Template Engine
   setTemplateVariables: (vars) => ipcRenderer.invoke('template:set-variables', vars),

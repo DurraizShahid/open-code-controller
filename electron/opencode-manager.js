@@ -1,5 +1,6 @@
 const { spawn } = require('child_process');
 const http = require('http');
+const { TokenMonitor } = require('./token-monitor');
 
 class OpenCodeManager {
   constructor() {
@@ -7,6 +8,7 @@ class OpenCodeManager {
     this.port = 4096;
     this.isRunning = false;
     this.projectPath = null;
+    this.tokenMonitor = new TokenMonitor();
   }
 
   async startServer(config = {}) {
@@ -43,7 +45,10 @@ class OpenCodeManager {
       });
 
       this.serverProcess.stderr.on('data', (data) => {
-        console.error('OpenCode error:', data.toString());
+        const text = data.toString();
+        console.error('OpenCode error:', text);
+        // Feed to token monitor for quota/token exhaustion detection
+        this.tokenMonitor.inspectText(text);
       });
 
       this.serverProcess.on('error', (error) => {
@@ -79,8 +84,21 @@ class OpenCodeManager {
       isRunning: this.isRunning,
       port: this.port,
       projectPath: this.projectPath,
-      pid: this.serverProcess?.pid
+      pid: this.serverProcess?.pid,
+      tokenState: this.tokenMonitor.state
     };
+  }
+
+  getTokenState() {
+    return {
+      state: this.tokenMonitor.state,
+      isExhausted: this.tokenMonitor.isExhausted,
+      isWarning: this.tokenMonitor.isWarning,
+    };
+  }
+
+  resetTokenState() {
+    this.tokenMonitor.reset();
   }
 
   async healthCheck() {

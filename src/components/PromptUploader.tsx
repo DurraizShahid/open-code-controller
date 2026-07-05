@@ -1,6 +1,11 @@
 'use client';
 
 import { useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
+import { Label } from '@/components/ui/label';
+import { Badge } from '@/components/ui/badge';
+import { Card, CardContent } from '@/components/ui/card';
 import { TemplateManager } from './TemplateManager';
 import { SkillsPluginsPanel, type QueueConfig } from './SkillsPluginsPanel';
 
@@ -126,23 +131,21 @@ export function PromptUploader({ onAdd }: PromptUploaderProps) {
     <div>
       <div className="flex justify-between items-center mb-4">
         <h2 className="text-xl font-semibold text-green-400">Add Prompts</h2>
-        <div className="flex space-x-2">
-          <button
+        <div className="flex gap-2">
+          <Button
             onClick={() => setShowSkillsPlugins(!showSkillsPlugins)}
-            className={`text-sm px-3 py-1 rounded ${
-              showSkillsPlugins || queueConfig.agent || queueConfig.model || queueConfig.skillRefs?.length
-                ? 'bg-green-600 hover:bg-green-700'
-                : 'bg-gray-600 hover:bg-gray-500'
-            }`}
+            variant={(showSkillsPlugins || queueConfig.agent || queueConfig.model || queueConfig.skillRefs?.length) ? 'default' : 'outline'}
+            size="sm"
           >
             Skills & Plugins
-          </button>
-          <button
+          </Button>
+          <Button
             onClick={() => setShowTemplates(!showTemplates)}
-            className="text-sm px-3 py-1 bg-gray-600 hover:bg-gray-500 rounded"
+            variant="outline"
+            size="sm"
           >
             {showTemplates ? 'Hide Templates' : 'Templates'}
-          </button>
+          </Button>
         </div>
       </div>
       
@@ -160,62 +163,54 @@ export function PromptUploader({ onAdd }: PromptUploaderProps) {
           <TemplateManager onApplyTemplate={handleApplyTemplate} />
         )}
 
-        <div>
-          <label className="block text-sm text-gray-400 mb-2">
+        <div className="space-y-2">
+          <Label>
             Enter prompts (separate with double newlines or numbered list)
-          </label>
-          <textarea
+          </Label>
+          <Textarea
             value={textInput}
             onChange={(e) => setTextInput(e.target.value)}
             placeholder="1. Create a REST API for user authentication&#10;&#10;2. Add input validation and error handling&#10;&#10;3. Write unit tests for the API endpoints"
-            className="w-full h-40 bg-gray-700 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
+            className="min-h-40"
           />
         </div>
 
-        <div className="flex space-x-4">
-          <button
-            onClick={handleAddText}
-            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded"
-          >
+        <div className="flex gap-4">
+          <Button onClick={handleAddText}>
             Add to Queue
-          </button>
-          <button
-            onClick={handleFileUpload}
-            className="px-4 py-2 bg-purple-600 hover:bg-purple-700 rounded"
-          >
+          </Button>
+          <Button onClick={handleFileUpload} variant="secondary">
             Upload File
-          </button>
+          </Button>
         </div>
 
         {prompts.length > 0 && (
           <div className="mt-6">
             <div className="flex justify-between items-center mb-2">
               <h3 className="text-lg font-medium">Pending Prompts ({prompts.length})</h3>
-              <button
-                onClick={handleSubmitAll}
-                className="px-4 py-2 bg-green-600 hover:bg-green-700 rounded font-medium"
-              >
+              <Button onClick={handleSubmitAll}>
                 Add All to Queue
-              </button>
+              </Button>
             </div>
             
             <div className="space-y-2 max-h-60 overflow-y-auto">
               {prompts.map((prompt, index) => (
-                <div
-                  key={index}
-                  className="bg-gray-700 rounded p-3 flex justify-between items-start"
-                >
-                  <p className="text-sm flex-1 mr-4 whitespace-pre-wrap">
-                    {prompt.text.substring(0, 200)}
-                    {prompt.text.length > 200 && '...'}
-                  </p>
-                  <button
-                    onClick={() => handleRemovePrompt(index)}
-                    className="text-red-400 hover:text-red-300 text-sm"
-                  >
-                    Remove
-                  </button>
-                </div>
+                <Card key={index} size="sm">
+                  <CardContent className="flex justify-between items-start gap-4">
+                    <p className="text-sm flex-1 whitespace-pre-wrap">
+                      {prompt.text.substring(0, 200)}
+                      {prompt.text.length > 200 && '...'}
+                    </p>
+                    <Button
+                      onClick={() => handleRemovePrompt(index)}
+                      variant="ghost"
+                      size="sm"
+                      className="text-destructive hover:text-destructive shrink-0"
+                    >
+                      Remove
+                    </Button>
+                  </CardContent>
+                </Card>
               ))}
             </div>
           </div>

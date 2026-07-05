@@ -1,5 +1,12 @@
 'use client';
 
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import { Progress } from '@/components/ui/progress';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Separator } from '@/components/ui/separator';
+
 interface QueueManagerProps {
   status: any;
   onStatusChange: (status: any) => void;
@@ -51,102 +58,115 @@ export function QueueManager({ status, onStatusChange }: QueueManagerProps) {
   return (
     <div>
       <h2 className="text-xl font-semibold mb-4 text-green-400">Prompt Queue</h2>
-      
+
       <div className="space-y-4">
         {/* Skills/Plugins Config Status */}
         {status?.config && (
           (status.config.agent || status.config.model || (status.config.skillRefs?.length > 0)) && (
-            <div className="bg-gray-700/50 rounded px-3 py-2 text-xs text-gray-400 flex flex-wrap gap-x-4 gap-y-1">
-              {status.config.agent && <span>Agent: <span className="text-gray-300">{status.config.agent}</span></span>}
-              {status.config.model && <span>Model: <span className="text-gray-300">{status.config.model}</span></span>}
-              {status.config.skillRefs?.length > 0 && <span>Skills: <span className="text-gray-300">{status.config.skillRefs.join(', ')}</span></span>}
-              {status.config.tools && Object.keys(status.config.tools).length > 0 && <span>Tools: <span className="text-gray-300">{Object.keys(status.config.tools).length} configured</span></span>}
+            <div className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground flex flex-wrap gap-x-4 gap-y-1">
+              {status.config.agent && <span>Agent: <span className="text-foreground">{status.config.agent}</span></span>}
+              {status.config.model && <span>Model: <span className="text-foreground">{status.config.model}</span></span>}
+              {status.config.skillRefs?.length > 0 && <span>Skills: <span className="text-foreground">{status.config.skillRefs.join(', ')}</span></span>}
+              {status.config.tools && Object.keys(status.config.tools).length > 0 && <span>Tools: <span className="text-foreground">{Object.keys(status.config.tools).length} configured</span></span>}
             </div>
           )
         )}
 
+        {/* Token Exhaustion Notice */}
+        {status?.tokenExhausted && (
+          <Alert variant="destructive">
+            <AlertTitle>Queue paused — API tokens exhausted</AlertTitle>
+            <AlertDescription>
+              The queue was automatically paused because the OpenCode API token quota has been reached.
+              Add more tokens and use the banner at the top to resume.
+            </AlertDescription>
+          </Alert>
+        )}
+
         {/* Controls */}
-        <div className="flex space-x-4">
+        <div className="flex gap-4">
           {!status?.isRunning ? (
-            <button
+            <Button
               onClick={handleStart}
               disabled={!status?.total || status.total === 0}
-              className="px-4 py-2 bg-green-600 hover:bg-green-700 rounded disabled:opacity-50"
             >
               Start Queue
-            </button>
+            </Button>
           ) : (
             <>
-              <button
+              <Button
                 onClick={handlePause}
-                className="px-4 py-2 bg-yellow-600 hover:bg-yellow-700 rounded"
+                variant="secondary"
               >
                 {status?.isPaused ? 'Resume' : 'Pause'}
-              </button>
-              <button
+              </Button>
+              <Button
                 onClick={handleStop}
-                className="px-4 py-2 bg-red-600 hover:bg-red-700 rounded"
+                variant="destructive"
               >
                 Stop
-              </button>
+              </Button>
             </>
           )}
-          <button
+          <Button
             onClick={handleClear}
-            className="px-4 py-2 bg-gray-600 hover:bg-gray-700 rounded"
+            variant="outline"
           >
             Clear All
-          </button>
+          </Button>
         </div>
 
         {/* SSE Status */}
-        <div className="flex items-center space-x-2 text-sm">
-          <div className={`w-2 h-2 rounded-full ${status?.sseConnected ? 'bg-green-500' : 'bg-gray-500'}`} />
-          <span className="text-gray-400">
+        <div className="flex items-center gap-2 text-sm">
+          <span className={`inline-block size-2 rounded-full ${status?.sseConnected ? 'bg-green-500' : 'bg-muted-foreground'}`} />
+          <span className="text-muted-foreground">
             {status?.sseConnected ? 'Real-time updates active' : 'Polling mode'}
           </span>
         </div>
 
         {/* Progress */}
         {status?.total > 0 && (
-          <div className="bg-gray-700 rounded p-4">
-            <div className="flex justify-between text-sm mb-2">
+          <div className="space-y-2">
+            <div className="flex justify-between text-sm">
               <span>Progress</span>
-              <span>{status.currentIndex} / {status.total}</span>
+              <span className="text-muted-foreground">{status.currentIndex} / {status.total}</span>
             </div>
-            <div className="w-full bg-gray-600 rounded-full h-2">
-              <div
-                className="bg-green-500 h-2 rounded-full transition-all"
-                style={{ width: `${(status.currentIndex / status.total) * 100}%` }}
-              />
-            </div>
+            <Progress value={status.total > 0 ? (status.currentIndex / status.total) * 100 : 0} />
           </div>
         )}
 
         {/* Current Prompt */}
         {status?.isRunning && status?.currentPrompt && (
-          <div className="bg-gray-700 rounded p-4">
-            <h3 className="text-sm text-gray-400 mb-2">Currently Processing:</h3>
-            <p className="text-sm whitespace-pre-wrap">
-              {status.currentPrompt.text.substring(0, 500)}
-              {status.currentPrompt.text.length > 500 && '...'}
-            </p>
-          </div>
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-sm text-muted-foreground">Currently Processing:</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <p className="text-sm whitespace-pre-wrap">
+                {status.currentPrompt.text.substring(0, 500)}
+                {status.currentPrompt.text.length > 500 && '...'}
+              </p>
+            </CardContent>
+          </Card>
         )}
 
         {/* Live Events */}
         {status?.isRunning && status?.currentSessionEvents?.length > 0 && (
-          <div className="bg-gray-700 rounded p-4">
-            <h3 className="text-sm text-gray-400 mb-2">Live Events:</h3>
-            <div className="max-h-32 overflow-y-auto space-y-1">
-              {status.currentSessionEvents.slice(-5).map((event: any, i: number) => (
-                <div key={i} className="text-xs text-gray-300">
-                  <span className="text-gray-500">{event.timestamp}</span>
-                  <span className="ml-2 text-blue-400">{event.type}</span>
-                </div>
-              ))}
-            </div>
-          </div>
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-sm text-muted-foreground">Live Events:</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="max-h-32 overflow-y-auto space-y-1">
+                {status.currentSessionEvents.slice(-5).map((event: any, i: number) => (
+                  <div key={i} className="text-xs text-muted-foreground">
+                    <span className="text-muted-foreground/50">{event.timestamp}</span>
+                    <span className="ml-2 text-blue-400">{event.type}</span>
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
         )}
 
         {/* Queue List */}
@@ -157,10 +177,10 @@ export function QueueManager({ status, onStatusChange }: QueueManagerProps) {
               {status.results?.map((result: any, index: number) => (
                 <div
                   key={index}
-                  className={`bg-gray-700 rounded p-3 flex justify-between items-center ${
-                    result.status === 'completed' ? 'border-l-4 border-green-500' :
-                    result.status === 'failed' ? 'border-l-4 border-red-500' :
-                    result.status === 'running' ? 'border-l-4 border-yellow-500' : ''
+                  className={`rounded-lg bg-card p-3 flex justify-between items-center ring-1 ring-foreground/10 ${
+                    result.status === 'completed' ? 'border-l-4 border-l-green-500' :
+                    result.status === 'failed' ? 'border-l-4 border-l-destructive' :
+                    result.status === 'running' ? 'border-l-4 border-l-yellow-500' : ''
                   }`}
                 >
                   <div className="flex-1 mr-4">
@@ -168,7 +188,7 @@ export function QueueManager({ status, onStatusChange }: QueueManagerProps) {
                       {result.prompt.text.substring(0, 100)}
                       {result.prompt.text.length > 100 && '...'}
                     </p>
-                    <p className="text-xs text-gray-400 mt-1">
+                    <p className="text-xs text-muted-foreground mt-1">
                       {result.status}
                       {result.retryCount > 0 && ` (attempt ${result.retryCount + 1})`}
                       {result.error && ` - ${result.error}`}
@@ -182,22 +202,23 @@ export function QueueManager({ status, onStatusChange }: QueueManagerProps) {
 
         {/* Summary Stats */}
         {status?.results?.length > 0 && (
-          <div className="mt-4 text-sm text-gray-400">
+          <div className="mt-4 text-sm text-muted-foreground">
             Completed: {status.completedCount || 0} | Failed: {status.failedCount || 0}
           </div>
         )}
 
         {/* Error Display */}
         {status?.startError && (
-          <div className="mt-4 bg-red-900/30 rounded p-3 text-sm text-red-300">
-            Queue error: {status.startError}
-          </div>
+          <Alert variant="destructive">
+            <AlertTitle>Queue error</AlertTitle>
+            <AlertDescription>{status.startError}</AlertDescription>
+          </Alert>
         )}
 
         {status?.total === 0 && (
-          <div className="text-center text-gray-500 py-8">
+          <p className="text-center text-muted-foreground py-8">
             No prompts in queue. Add some prompts to get started.
-          </div>
+          </p>
         )}
       </div>
     </div>

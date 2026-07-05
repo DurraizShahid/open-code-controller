@@ -1,5 +1,6 @@
 const http = require('http');
 const { SSEClient } = require('./sse-client');
+const { collectResponse } = require('./token-monitor');
 
 class PromptQueue {
   constructor(opencodeManager) {
@@ -13,6 +14,8 @@ class PromptQueue {
     this.onUpdate = null;
     this.sseClient = null;
     this.currentSessionEvents = [];
+    this.tokenExhausted = false;
+    this.tokenErrorDetail = null;
     // Default session config
     this.defaultConfig = {
       agent: null,
@@ -72,7 +75,9 @@ class PromptQueue {
       startError: this.startError,
       completedCount: this.results.filter(r => r.status === 'completed').length,
       failedCount: this.results.filter(r => r.status === 'failed').length,
-      config: this.getDefaultConfig()
+      config: this.getDefaultConfig(),
+      tokenExhausted: this.tokenExhausted,
+      tokenErrorDetail: this.tokenErrorDetail
     };
   }
 
@@ -94,6 +99,12 @@ class PromptQueue {
         if (this.isPaused) {
           await this.waitForResume();
           continue;
+        }
+
+        // Stop processing if token exhaustion detected
+        if (this.tokenExhausted) {
+          this.startError = 'Queue paused: API tokens exhausted. Please add more tokens and resume.';
+          break;
         }
 
         const prompt = this.prompts[this.currentIndex];
@@ -153,6 +164,11 @@ class PromptQueue {
         timestamp: new Date().toISOString(),
         data: event
       });
+      // Check SSE event for token exhaustion signals
+      this.opencodeManager.tokenMonitor.inspectSseEvent('session.updated', event);
+      if (this.opencodeManager.tokenMonitor.isExhausted) {
+        this._handleTokenExhaustion('exhausted', { source: 'sse_session', event });
+      }
       this.notifyUpdate();
     }
   }
@@ -164,6 +180,11 @@ class PromptQueue {
         timestamp: new Date().toISOString(),
         data: event
       });
+      // Check SSE event for token exhaustion signals
+      this.opencodeManager.tokenMonitor.inspectSseEvent('message.updated', event);
+      if (this.opencodeManager.tokenMonitor.isExhausted) {
+        this._handleTokenExhaustion('exhausted', { source: 'sse_message', event });
+      }
       this.notifyUpdate();
     }
   }
@@ -182,6 +203,17 @@ class PromptQueue {
     this.isPaused = false;
   }
 
+  /**
+   * Resume after token exhaustion has been acknowledged/reset.
+   * Also resets the token monitor state so processing can continue.
+   */
+  resumeAfterTokenReset() {
+    this.tokenExhausted = false;
+    this.tokenErrorDetail = null;
+    this.isPaused = false;
+    this.opencodeManager.resetTokenState();
+  }
+
   stop() {
     this.isRunning = false;
     this.isPaused = false;
@@ -197,6 +229,22 @@ class PromptQueue {
         }
       }, 100);
     });
+  }
+
+  /**
+   * Called when a token exhaustion signal is detected.
+   * Pauses the queue and records the detail for UI display.
+   */
+  _handleTokenExhaustion(severity, detail) {
+    this.tokenExhausted = true;
+    this.tokenErrorDetail = {
+      severity,
+      ...detail,
+      timestamp: new Date().toISOString()
+    };
+    this.isPaused = true;
+    this.notifyUpdate();
+    console.warn('[TokenMonitor] Token exhaustion detected, queue paused:', detail);
   }
 
   async executePrompt(prompt) {
@@ -247,7 +295,12 @@ class PromptQueue {
       } catch (error) {
         lastError = error;
         result.retryCount = attempt;
-        
+
+        // If token exhaustion detected, stop retrying immediately
+        if (this.tokenExhausted) {
+          break;
+        }
+
         // Log the error but continue if we have retries left
         if (attempt < maxRetries) {
           console.warn(`Prompt attempt ${attempt + 1} failed, retrying: ${error.message}`);
@@ -300,6 +353,13 @@ class PromptQueue {
         let data = '';
         res.on('data', (chunk) => data += chunk);
         res.on('end', () => {
+          // Check for token exhaustion before resolving
+          const tokenMonitor = this.opencodeManager.tokenMonitor;
+          const hit = tokenMonitor.inspectHttpResponse(res, data);
+          if (hit) {
+            this._handleTokenExhaustion(tokenMonitor.state, { statusCode: res.statusCode, body: data });
+          }
+
           try {
             resolve(JSON.parse(data));
           } catch (e) {
@@ -387,6 +447,13 @@ class PromptQueue {
         let data = '';
         res.on('data', (chunk) => data += chunk);
         res.on('end', () => {
+          // Check the initial prompt_async response for token signals
+          const tokenMonitor = this.opencodeManager.tokenMonitor;
+          const hit = tokenMonitor.inspectHttpResponse(res, data);
+          if (hit) {
+            this._handleTokenExhaustion(tokenMonitor.state, { statusCode: res.statusCode, body: data });
+          }
+
           try {
             const response = JSON.parse(data);
             // For async, we need to poll for completion
@@ -422,6 +489,17 @@ class PromptQueue {
           res.on('end', () => {
             try {
               const session = JSON.parse(data);
+              // When a session fails, check if it's token-related
+              if (session.status === 'failed') {
+                const errorText = typeof session.error === 'string' ? session.error
+                  : session.error?.message || session.error?.toString?.() || '';
+                if (errorText) {
+                  this.opencodeManager.tokenMonitor.inspectText(errorText);
+                  if (this.opencodeManager.tokenMonitor.isExhausted) {
+                    this._handleTokenExhaustion('exhausted', { source: 'session_poll', sessionId, error: errorText });
+                  }
+                }
+              }
               if (session.status === 'completed' || session.status === 'failed') {
                 resolve(session);
               } else {

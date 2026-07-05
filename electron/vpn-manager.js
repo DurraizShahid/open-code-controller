@@ -1,0 +1,293 @@
+/**
+ * VpnManager — controls Proton VPN on Windows by restarting the
+ * Proton VPN service to force a disconnect/reconnect cycle.
+ *
+ * On Windows, Proton VPN does not ship a CLI tool. The app uses a
+ * Windows service ("ProtonVPN Service") and WireGuard internally.
+ * This module restarts the service (and optionally clears the cached
+ * WireGuard config) to force connection to a potentially different
+ * server endpoint.
+ *
+ * Events emitted:
+ *   'switching'    – VPN switch is in progress
+ *   'connected'    – VPN is connected
+ *   'disconnected' – VPN is disconnected
+ *   'error'        – An error occurred
+ *   'status'       – Periodic status update
+ */
+
+const { execFile } = require('child_process');
+const path = require('path');
+const { EventEmitter } = require('events');
+
+const SERVICE_NAME = 'ProtonVPN Service';
+const WG_SERVICE_NAME = 'ProtonVPN WireGuard';
+const WG_CONFIG_PATH = 'C:\\Program Files\\Proton\\VPN\\v4.4.1\\ServiceData\\WireGuard\\ProtonVPN.conf';
+
+class VpnManager extends EventEmitter {
+  constructor() {
+    super();
+    this._connected = false;
+    this._switching = false;
+    this._lastError = null;
+    this._monitorInterval = null;
+    this._protonInstallPath = null;
+  }
+
+  // --- Initialization ---
+
+  /**
+   * Check if Proton VPN is installed by looking for the service.
+   */
+  async detect() {
+    try {
+      const services = await this._runPowerShell(
+        `Get-Service -Name "${SERVICE_NAME}" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name`
+      );
+      if (services && services.trim()) {
+        this._protonInstallPath = 'C:\\Program Files\\Proton\\VPN\\v4.4.1';
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  get isInstalled() {
+    return this._protonInstallPath !== null;
+  }
+
+  get isSwitching() {
+    return this._switching;
+  }
+
+  get isConnected() {
+    return this._connected;
+  }
+
+  get lastError() {
+    return this._lastError;
+  }
+
+  // --- Status ---
+
+  getStatus() {
+    return {
+      installed: this.isInstalled,
+      connected: this._connected,
+      switching: this._switching,
+      lastError: this._lastError,
+    };
+  }
+
+  /**
+   * Check current VPN connectivity by looking at the ProtonVPN network interface.
+   */
+  async checkConnection() {
+    try {
+      const result = await this._runPowerShell(
+        `Get-NetAdapter -Name "ProtonVPN" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Status`
+      );
+      const wasConnected = this._connected;
+      this._connected = result?.trim() === 'Up';
+
+      if (wasConnected !== this._connected) {
+        if (this._connected) {
+          this.emit('connected');
+        } else {
+          this.emit('disconnected');
+        }
+      }
+
+      this.emit('status', this.getStatus());
+      return this._connected;
+    } catch {
+      this._connected = false;
+      this.emit('disconnected');
+      this.emit('status', this.getStatus());
+      return false;
+    }
+  }
+
+  // --- Control ---
+
+  /**
+   * Switch the VPN to a different server by restarting the Proton VPN service.
+   *
+   * The process:
+   *  1. Stop the WireGuard service (kills the tunnel)
+   *  2. Optionally clear the WireGuard config cache so a new endpoint is fetched
+   *  3. Start the WireGuard service (reconnects)
+   *  4. Wait for the network interface to come up
+   *
+   * Returns `true` if the switch completed successfully.
+   */
+  async switchServer(options = {}) {
+    if (this._switching) {
+      throw new Error('VPN switch already in progress');
+    }
+
+    const {
+      forceNewConfig = true,   // Clear cached config to force a new server endpoint
+      timeoutMs = 30000,       // Max wait for reconnection
+      checkIntervalMs = 1000,  // Poll interval during wait
+    } = options;
+
+    this._switching = true;
+    this._lastError = null;
+    this.emit('switching', { phase: 'start' });
+
+    try {
+      // Phase 1: Stop the VPN
+      this.emit('switching', { phase: 'stopping' });
+      await this._runPowerShell(`Stop-Service "${WG_SERVICE_NAME}" -Force; Stop-Service "${SERVICE_NAME}" -Force`);
+      await this._sleep(2000);
+
+      // Verify disconnect
+      await this.checkConnection();
+
+      // Phase 2: Force new server by clearing cached WireGuard config
+      if (forceNewConfig) {
+        this.emit('switching', { phase: 'clearing_config' });
+        await this._clearWireGuardConfig();
+      }
+
+      // Phase 3: Start the VPN services
+      this.emit('switching', { phase: 'starting' });
+      await this._runPowerShell(`Start-Service "${SERVICE_NAME}"; Start-Service "${WG_SERVICE_NAME}"`);
+
+      // Phase 4: Wait for reconnection
+      this.emit('switching', { phase: 'waiting' });
+      const connected = await this._waitForConnection(timeoutMs, checkIntervalMs);
+
+      if (!connected) {
+        throw new Error('VPN reconnection timed out');
+      }
+
+      this._switching = false;
+      this.emit('switching', { phase: 'done', connected: true });
+      return true;
+
+    } catch (error) {
+      this._switching = false;
+      this._lastError = error.message;
+      this.emit('error', { message: error.message });
+      return false;
+    }
+  }
+
+  /**
+   * Disconnect the VPN (stop the services).
+   */
+  async disconnect() {
+    try {
+      await this._runPowerShell(`Stop-Service "${WG_SERVICE_NAME}" -Force; Stop-Service "${SERVICE_NAME}" -Force`);
+      await this._sleep(2000);
+      await this.checkConnection();
+      return true;
+    } catch (error) {
+      this._lastError = error.message;
+      this.emit('error', { message: error.message });
+      return false;
+    }
+  }
+
+  /**
+   * Reconnect the VPN (start the services).
+   */
+  async reconnect() {
+    try {
+      await this._runPowerShell(`Start-Service "${SERVICE_NAME}"; Start-Service "${WG_SERVICE_NAME}"`);
+      const connected = await this._waitForConnection(30000, 1000);
+      await this.checkConnection();
+      return connected;
+    } catch (error) {
+      this._lastError = error.message;
+      this.emit('error', { message: error.message });
+      return false;
+    }
+  }
+
+  // --- Monitoring ---
+
+  /**
+   * Start periodic connection monitoring.
+   */
+  startMonitoring(intervalMs = 5000) {
+    if (this._monitorInterval) return;
+    this._monitorInterval = setInterval(() => {
+      this.checkConnection().catch(() => {});
+    }, intervalMs);
+  }
+
+  /**
+   * Stop periodic monitoring.
+   */
+  stopMonitoring() {
+    if (this._monitorInterval) {
+      clearInterval(this._monitorInterval);
+      this._monitorInterval = null;
+    }
+  }
+
+  // --- Internal ---
+
+  async _clearWireGuardConfig() {
+    try {
+      // Rename the current config to force regeneration
+      // Use full paths for both items in PowerShell since cwd is unspecified
+      const dir = path.dirname(WG_CONFIG_PATH);
+      const base = path.basename(WG_CONFIG_PATH);
+      const backupBase = base + '.bak';
+      const backupPath = path.join(dir, backupBase);
+      await this._runPowerShell(`
+        if (Test-Path '${WG_CONFIG_PATH}') {
+          Remove-Item '${backupPath}' -ErrorAction SilentlyContinue
+          Rename-Item -Path '${WG_CONFIG_PATH}' -NewName '${backupBase}'
+        }
+      `);
+    } catch {
+      // Non-critical: config might not exist or be in use
+      console.warn('[VpnManager] Could not clear WireGuard config (may already be fresh)');
+    }
+  }
+
+  async _waitForConnection(timeoutMs, intervalMs) {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      const connected = await this.checkConnection();
+      if (connected) return true;
+      await this._sleep(intervalMs);
+    }
+    return false;
+  }
+
+  _runPowerShell(command) {
+    return new Promise((resolve, reject) => {
+      const proc = execFile(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-Command', command],
+        { timeout: 30000 },
+        (error, stdout) => {
+          if (error && error.code !== 0) {
+            // Some PowerShell commands return non-zero for "SilentlyContinue" cases
+            if (stdout) {
+              resolve(stdout.toString().trim());
+            } else {
+              reject(new Error(error.message));
+            }
+          } else {
+            resolve(stdout ? stdout.toString().trim() : '');
+          }
+        }
+      );
+    });
+  }
+
+  _sleep(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+}
+
+module.exports = { VpnManager };
