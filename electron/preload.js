@@ -19,6 +19,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Dialogs
   openFileDialog: () => ipcRenderer.invoke('dialog:open-file'),
 
+  // OpenCode Skills, Agents, Tools
+  listSkills: () => ipcRenderer.invoke('opencode:list-skills'),
+  listAgents: () => ipcRenderer.invoke('opencode:list-agents'),
+  listToolIds: () => ipcRenderer.invoke('opencode:list-tool-ids'),
+
+  // Queue Configuration (agent, model, tools, skills)
+  setQueueConfig: (config) => ipcRenderer.invoke('queue:set-config', config),
+  getQueueConfig: () => ipcRenderer.invoke('queue:get-config'),
+
   // Template Engine
   setTemplateVariables: (vars) => ipcRenderer.invoke('template:set-variables', vars),
   getTemplateVariables: () => ipcRenderer.invoke('template:get-variables'),

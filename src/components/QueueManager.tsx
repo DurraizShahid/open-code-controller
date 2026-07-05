@@ -53,6 +53,18 @@ export function QueueManager({ status, onStatusChange }: QueueManagerProps) {
       <h2 className="text-xl font-semibold mb-4 text-green-400">Prompt Queue</h2>
       
       <div className="space-y-4">
+        {/* Skills/Plugins Config Status */}
+        {status?.config && (
+          (status.config.agent || status.config.model || (status.config.skillRefs?.length > 0)) && (
+            <div className="bg-gray-700/50 rounded px-3 py-2 text-xs text-gray-400 flex flex-wrap gap-x-4 gap-y-1">
+              {status.config.agent && <span>Agent: <span className="text-gray-300">{status.config.agent}</span></span>}
+              {status.config.model && <span>Model: <span className="text-gray-300">{status.config.model}</span></span>}
+              {status.config.skillRefs?.length > 0 && <span>Skills: <span className="text-gray-300">{status.config.skillRefs.join(', ')}</span></span>}
+              {status.config.tools && Object.keys(status.config.tools).length > 0 && <span>Tools: <span className="text-gray-300">{Object.keys(status.config.tools).length} configured</span></span>}
+            </div>
+          )
+        )}
+
         {/* Controls */}
         <div className="flex space-x-4">
           {!status?.isRunning ? (

@@ -2,15 +2,35 @@
 
 import { useState } from 'react';
 import { TemplateManager } from './TemplateManager';
+import { SkillsPluginsPanel, type QueueConfig } from './SkillsPluginsPanel';
+
+interface PromptItem {
+  text: string;
+  label?: string;
+}
+
+interface ExtendedPromptItem extends PromptItem {
+  agent?: string;
+  model?: string;
+  tools?: Record<string, boolean>;
+  skillRefs?: string[];
+}
 
 interface PromptUploaderProps {
-  onAdd: (prompts: { text: string; label?: string }[]) => void;
+  onAdd: (prompts: ExtendedPromptItem[]) => void;
 }
 
 export function PromptUploader({ onAdd }: PromptUploaderProps) {
   const [textInput, setTextInput] = useState('');
-  const [prompts, setPrompts] = useState<{ text: string; label?: string }[]>([]);
+  const [prompts, setPrompts] = useState<PromptItem[]>([]);
   const [showTemplates, setShowTemplates] = useState(false);
+  const [showSkillsPlugins, setShowSkillsPlugins] = useState(false);
+  const [queueConfig, setQueueConfig] = useState<QueueConfig>({
+    agent: null,
+    model: null,
+    tools: null,
+    skillRefs: []
+  });
 
   const handleAddText = () => {
     if (!textInput.trim()) return;
@@ -73,9 +93,25 @@ export function PromptUploader({ onAdd }: PromptUploaderProps) {
     setPrompts(prompts.filter((_, i) => i !== index));
   };
 
-  const handleSubmitAll = () => {
+  const handleSubmitAll = async () => {
     if (prompts.length === 0) return;
-    onAdd(prompts);
+
+    // Apply the session config to each prompt
+    const extendedPrompts: ExtendedPromptItem[] = prompts.map(p => ({
+      ...p,
+      agent: queueConfig.agent || undefined,
+      model: queueConfig.model || undefined,
+      tools: queueConfig.tools || undefined,
+      skillRefs: queueConfig.skillRefs?.length ? queueConfig.skillRefs : undefined
+    }));
+
+    // Persist config to the queue backend
+    const api = (window as any).electronAPI;
+    if (api && queueConfig) {
+      await api.setQueueConfig(queueConfig);
+    }
+
+    onAdd(extendedPrompts);
     setPrompts([]);
   };
 
@@ -90,15 +126,35 @@ export function PromptUploader({ onAdd }: PromptUploaderProps) {
     <div>
       <div className="flex justify-between items-center mb-4">
         <h2 className="text-xl font-semibold text-green-400">Add Prompts</h2>
-        <button
-          onClick={() => setShowTemplates(!showTemplates)}
-          className="text-sm px-3 py-1 bg-gray-600 hover:bg-gray-500 rounded"
-        >
-          {showTemplates ? 'Hide Templates' : 'Templates'}
-        </button>
+        <div className="flex space-x-2">
+          <button
+            onClick={() => setShowSkillsPlugins(!showSkillsPlugins)}
+            className={`text-sm px-3 py-1 rounded ${
+              showSkillsPlugins || queueConfig.agent || queueConfig.model || queueConfig.skillRefs?.length
+                ? 'bg-green-600 hover:bg-green-700'
+                : 'bg-gray-600 hover:bg-gray-500'
+            }`}
+          >
+            Skills & Plugins
+          </button>
+          <button
+            onClick={() => setShowTemplates(!showTemplates)}
+            className="text-sm px-3 py-1 bg-gray-600 hover:bg-gray-500 rounded"
+          >
+            {showTemplates ? 'Hide Templates' : 'Templates'}
+          </button>
+        </div>
       </div>
       
       <div className="space-y-4">
+        {/* Skills & Plugins Configuration */}
+        {showSkillsPlugins && (
+          <SkillsPluginsPanel
+            config={queueConfig}
+            onChange={setQueueConfig}
+          />
+        )}
+
         {/* Template Manager */}
         {showTemplates && (
           <TemplateManager onApplyTemplate={handleApplyTemplate} />

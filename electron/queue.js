@@ -13,6 +13,27 @@ class PromptQueue {
     this.onUpdate = null;
     this.sseClient = null;
     this.currentSessionEvents = [];
+    // Default session config
+    this.defaultConfig = {
+      agent: null,
+      model: null,
+      tools: null,
+      skillRefs: []
+    };
+  }
+
+  /**
+   * Set default configuration for sessions (agent, model, tools, skills)
+   */
+  setDefaultConfig(config) {
+    if (config.agent !== undefined) this.defaultConfig.agent = config.agent;
+    if (config.model !== undefined) this.defaultConfig.model = config.model;
+    if (config.tools !== undefined) this.defaultConfig.tools = config.tools;
+    if (config.skillRefs !== undefined) this.defaultConfig.skillRefs = config.skillRefs;
+  }
+
+  getDefaultConfig() {
+    return { ...this.defaultConfig };
   }
 
   addPrompts(prompts) {
@@ -50,7 +71,8 @@ class PromptQueue {
       currentSessionEvents: this.currentSessionEvents,
       startError: this.startError,
       completedCount: this.results.filter(r => r.status === 'completed').length,
-      failedCount: this.results.filter(r => r.status === 'failed').length
+      failedCount: this.results.filter(r => r.status === 'failed').length,
+      config: this.getDefaultConfig()
     };
   }
 
@@ -195,14 +217,23 @@ class PromptQueue {
     const maxRetries = prompt.retries || 2;
     let lastError = null;
 
+    // Merge prompt-level config with queue defaults
+    const sessionConfig = {
+      agent: prompt.agent || this.defaultConfig.agent,
+      model: prompt.model || this.defaultConfig.model,
+      tools: prompt.tools || this.defaultConfig.tools,
+      // Allow skill references to be injected as context
+      skillRefs: prompt.skillRefs || this.defaultConfig.skillRefs
+    };
+
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       try {
-        // Create a new session for each prompt
-        const session = await this.createSession();
+        // Create a new session for each prompt (with optional agent/model)
+        const session = await this.createSession(sessionConfig);
         this.currentSessionId = session.id;
 
-        // Send the prompt (async to allow SSE events)
-        const response = await this.sendPromptAsync(session.id, prompt.text);
+        // Send the prompt (async to allow SSE events) with tools config
+        const response = await this.sendPromptAsync(session.id, prompt.text, sessionConfig);
         
         result.status = 'completed';
         result.response = response;
@@ -238,11 +269,23 @@ class PromptQueue {
     return result;
   }
 
-  async createSession() {
+  async createSession(config = {}) {
     return new Promise((resolve, reject) => {
-      const postData = JSON.stringify({
+      const body = {
         title: `Queue Item ${this.currentIndex + 1}`
-      });
+      };
+
+      // Pass agent if configured
+      if (config.agent) {
+        body.agent = config.agent;
+      }
+
+      // Pass model if configured
+      if (config.model) {
+        body.model = config.model;
+      }
+
+      const postData = JSON.stringify(body);
 
       const req = http.request({
         hostname: 'localhost',
@@ -304,11 +347,32 @@ class PromptQueue {
     });
   }
 
-  async sendPromptAsync(sessionId, text) {
+  async sendPromptAsync(sessionId, text, config = {}) {
     return new Promise((resolve, reject) => {
-      const postData = JSON.stringify({
-        parts: [{ type: 'text', text }]
-      });
+      const parts = [{ type: 'text', text }];
+
+      // If skill references are configured, inject them as context
+      if (config.skillRefs && config.skillRefs.length > 0) {
+        const skillContext = config.skillRefs
+          .map(s => `[Using skill: ${s}]`)
+          .join('\n');
+        // Prepend skill references as a synthetic text part (before the main prompt)
+        parts.unshift({ type: 'text', text: skillContext });
+      }
+
+      const body = { parts };
+
+      // Pass tools configuration (enable/disable specific tools/plugins)
+      if (config.tools && Object.keys(config.tools).length > 0) {
+        body.tools = config.tools;
+      }
+
+      // If model is specified per-prompt, pass it through
+      if (config.model) {
+        body.model = config.model;
+      }
+
+      const postData = JSON.stringify(body);
 
       const req = http.request({
         hostname: 'localhost',

@@ -98,6 +98,100 @@ class OpenCodeManager {
       });
     });
   }
+
+  // --- Skills, Agents, Tools API ---
+
+  /**
+   * Call any OpenCode REST API endpoint with GET
+   */
+  apiGet(path) {
+    return new Promise((resolve, reject) => {
+      const req = http.get(`http://localhost:${this.port}${path}`, (res) => {
+        let data = '';
+        res.on('data', (chunk) => data += chunk);
+        res.on('end', () => {
+          try {
+            resolve(JSON.parse(data));
+          } catch (e) {
+            resolve(data);
+          }
+        });
+      });
+      req.on('error', reject);
+      req.setTimeout(5000, () => {
+        req.destroy();
+        reject(new Error(`API GET ${path} timeout`));
+      });
+    });
+  }
+
+  /**
+   * Call any OpenCode REST API endpoint with POST
+   */
+  apiPost(path, body) {
+    return new Promise((resolve, reject) => {
+      const postData = JSON.stringify(body || {});
+      const req = http.request({
+        hostname: 'localhost',
+        port: this.port,
+        path,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(postData)
+        }
+      }, (res) => {
+        let data = '';
+        res.on('data', (chunk) => data += chunk);
+        res.on('end', () => {
+          try {
+            resolve(JSON.parse(data));
+          } catch (e) {
+            resolve(data);
+          }
+        });
+      });
+      req.on('error', reject);
+      req.write(postData);
+      req.end();
+    });
+  }
+
+  /**
+   * List available skills from the OpenCode server
+   */
+  async listSkills() {
+    try {
+      return await this.apiGet('/app/skills');
+    } catch (e) {
+      console.warn('Failed to list skills:', e.message);
+      return [];
+    }
+  }
+
+  /**
+   * List available agents from the OpenCode server
+   */
+  async listAgents() {
+    try {
+      return await this.apiGet('/app/agents');
+    } catch (e) {
+      console.warn('Failed to list agents:', e.message);
+      return [];
+    }
+  }
+
+  /**
+   * List available tool IDs from the OpenCode server
+   */
+  async listToolIds() {
+    try {
+      return await this.apiGet('/tool/ids');
+    } catch (e) {
+      console.warn('Failed to list tool IDs:', e.message);
+      return [];
+    }
+  }
 }
 
 module.exports = { OpenCodeManager };

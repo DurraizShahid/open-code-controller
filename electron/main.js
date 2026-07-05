@@ -105,6 +105,41 @@ ipcMain.handle('dialog:open-file', async () => {
   return result;
 });
 
+// Skills, Agents, Tools IPC Handlers
+ipcMain.handle('opencode:list-skills', async () => {
+  try {
+    return await opencodeManager.listSkills();
+  } catch (error) {
+    return { error: error.message };
+  }
+});
+
+ipcMain.handle('opencode:list-agents', async () => {
+  try {
+    return await opencodeManager.listAgents();
+  } catch (error) {
+    return { error: error.message };
+  }
+});
+
+ipcMain.handle('opencode:list-tool-ids', async () => {
+  try {
+    return await opencodeManager.listToolIds();
+  } catch (error) {
+    return { error: error.message };
+  }
+});
+
+// Queue configuration for skills/plugins
+ipcMain.handle('queue:set-config', async (event, config) => {
+  promptQueue.setDefaultConfig(config);
+  return { success: true };
+});
+
+ipcMain.handle('queue:get-config', async () => {
+  return promptQueue.getDefaultConfig();
+});
+
 // Template Engine IPC Handlers
 ipcMain.handle('template:set-variables', async (event, vars) => {
   templateEngine.setVariables(vars);

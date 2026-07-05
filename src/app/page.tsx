@@ -31,7 +31,7 @@ export default function Home() {
     return () => clearInterval(interval);
   }, []);
 
-  const handleAddPrompts = async (prompts: { text: string; label?: string }[]) => {
+  const handleAddPrompts = async (prompts: any[]) => {
     const api = (window as any).electronAPI;
     if (!api) return;
     await api.addPrompts(prompts);
