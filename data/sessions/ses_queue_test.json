@@ -1,0 +1,24 @@
+{
+  "sessionId": "ses_queue_test",
+  "projectName": "Queue Test",
+  "status": "repo_created",
+  "createdAt": "2026-07-06T03:40:45.740Z",
+  "updatedAt": "2026-07-06T03:40:45.740Z",
+  "productBrand": null,
+  "dashboardProjectId": null,
+  "callbackUrl": null,
+  "initialForm": {
+    "projectName": "Queue Test",
+    "formData": {}
+  },
+  "transcript": [],
+  "latestHypothesis": "Test",
+  "confidence": 0.5,
+  "missing": [],
+  "confirmedIntent": null,
+  "repo": {
+    "repoUrl": "https://github.com/owner/test-repo",
+    "repoName": "test-repo",
+    "owner": "owner"
+  }
+}

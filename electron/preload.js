@@ -67,6 +67,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   disconnectVpn: () => ipcRenderer.invoke('vpn:disconnect'),
   reconnectVpn: () => ipcRenderer.invoke('vpn:reconnect'),
 
+  // Theme (light/dark)
+  setThemeSource: (source) => ipcRenderer.invoke('theme:set-source', source),
+
   // Template Engine
   setTemplateVariables: (vars) => ipcRenderer.invoke('template:set-variables', vars),
   getTemplateVariables: () => ipcRenderer.invoke('template:get-variables'),

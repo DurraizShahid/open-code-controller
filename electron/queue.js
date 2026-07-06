@@ -1,4 +1,6 @@
 const http = require('http');
+const { execSync } = require('child_process');
+const path = require('path');
 const { SSEClient } = require('./sse-client');
 const { collectResponse } = require('./token-monitor');
 
@@ -276,17 +278,26 @@ class PromptQueue {
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       try {
-        // Create a new session for each prompt (with optional agent/model)
-        const session = await this.createSession(sessionConfig);
-        this.currentSessionId = session.id;
+        // Use provided session ID if available, otherwise create a new session
+        let sessionId;
+        if (prompt.sessionId) {
+          // Pre-created session (e.g., from PM pipeline)
+          sessionId = prompt.sessionId;
+          this.currentSessionId = sessionId;
+          console.log(`[Queue] Using pre-created session ${sessionId} for prompt at index ${this.currentIndex}`);
+        } else {
+          const session = await this.createSession(sessionConfig);
+          sessionId = session.id;
+          this.currentSessionId = sessionId;
+        }
 
-        // Send the prompt (async to allow SSE events) with tools config
-        const response = await this.sendPromptAsync(session.id, prompt.text, sessionConfig);
+        // Send the prompt via CLI (opencode run --attach)
+        const response = await this.sendPromptAsync(sessionId, prompt.text, sessionConfig);
         
         result.status = 'completed';
         result.response = response;
         result.endTime = new Date().toISOString();
-        result.sessionId = session.id;
+        result.sessionId = sessionId;
         result.events = [...this.currentSessionEvents];
         result.retryCount = attempt;
         
@@ -322,11 +333,18 @@ class PromptQueue {
     return result;
   }
 
+  _getAuthHeaders() {
+    const pw = process.env.OPENCODE_SERVER_PASSWORD;
+    const user = process.env.OPENCODE_SERVER_USERNAME || 'opencode';
+    if (!pw) return {};
+    const encoded = Buffer.from(`${user}:${pw}`).toString('base64');
+    return { 'Authorization': `Basic ${encoded}` };
+  }
+
   async createSession(config = {}) {
     return new Promise((resolve, reject) => {
-      const body = {
-        title: `Queue Item ${this.currentIndex + 1}`
-      };
+      // NOTE: POST /session does NOT accept a title field (returns 400).
+      const body = {};
 
       // Pass agent if configured
       if (config.agent) {
@@ -347,7 +365,8 @@ class PromptQueue {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Content-Length': Buffer.byteLength(postData)
+          'Content-Length': Buffer.byteLength(postData),
+          ...this._getAuthHeaders(),
         }
       }, (res) => {
         let data = '';
@@ -374,102 +393,118 @@ class PromptQueue {
     });
   }
 
+  /**
+   * Send a prompt to an OpenCode session using the CLI (opencode run --attach).
+   *
+   * We use the CLI instead of POST /session/{id}/message or prompt_async because
+   * OpenCode v1.17.13 has a known bug in the HTTP message endpoints (NOT NULL
+   * constraint on session_message.seq causing a JSON parse error). The CLI's
+   * session management code path works correctly.
+   *
+   * @param {string} sessionId
+   * @param {string} text
+   * @param {object} [config={}]
+   * @returns {{ status: string, response?: any, events?: any[], error?: string }}
+   */
+  _sendViaCLI(sessionId, text, config = {}) {
+    const serverPassword = process.env.OPENCODE_SERVER_PASSWORD || '';
+    const serverUsername = process.env.OPENCODE_SERVER_USERNAME || 'opencode';
+    const opencodeExe = process.env.OPENCODE_CLI_PATH || 'opencode';
+
+    // Determine working directory — default to cwd, or config-specified dir
+    const dir = (config && config.directory) || process.cwd();
+
+    // Build the prompt text: prepend skill references if provided
+    let fullText = text;
+    if (config.skillRefs && config.skillRefs.length > 0) {
+      const skillContext = config.skillRefs
+        .map(s => `[Using skill: ${s}]`)
+        .join('\n');
+      fullText = `${skillContext}\n\n${text}`;
+    }
+
+    const escapedPrompt = fullText.replace(/"/g, '\\"');
+
+    const apiBase = `http://localhost:${this.opencodeManager.port}`;
+
+    const runArgs = [
+      'run',
+      '--attach', apiBase,
+      '--password', serverPassword,
+      '--username', serverUsername,
+      '--format', 'json',
+      '--auto',
+      '--dir', `"${dir}"`,
+      '--session', sessionId,
+      `"${escapedPrompt}"`,
+    ];
+
+    const runCmd = `${opencodeExe} ${runArgs.join(' ')}`;
+    const RUN_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
+
+    try {
+      const stdout = execSync(runCmd, {
+        encoding: 'utf-8',
+        timeout: RUN_TIMEOUT_MS,
+        maxBuffer: 10 * 1024 * 1024, // 10 MB
+        windowsHide: true,
+      });
+
+      // Parse JSON events from stdout (one JSON object per line)
+      const events = stdout.trim().split('\n').filter(Boolean).map((line) => {
+        try { return JSON.parse(line); } catch { return null; }
+      }).filter(Boolean);
+
+      // Check for errors in events
+      const hasError = events.some((e) => e.type === 'step_fail' || e.type === 'error');
+      if (hasError) {
+        throw new Error('opencode run reported an error during processing');
+      }
+
+      // Collect text content from events for the response summary
+      const textParts = events
+        .filter((e) => e.type === 'text' && typeof e.text === 'string')
+        .map((e) => e.text);
+
+      return {
+        status: 'completed',
+        response: textParts.join('\n') || events,
+        events,
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const isTimeout = message.includes('timed out');
+      if (isTimeout) {
+        // CLI timed out — the session may still be processing. Return running
+        // status so the caller can fall back to polling.
+        return { status: 'running', error: `CLI timed out after ${RUN_TIMEOUT_MS}ms`, events: [] };
+      }
+      throw err; // real error — let caller handle/retry
+    }
+  }
+
   async sendPrompt(sessionId, text) {
-    return new Promise((resolve, reject) => {
-      const postData = JSON.stringify({
-        parts: [{ type: 'text', text }]
-      });
-
-      const req = http.request({
-        hostname: 'localhost',
-        port: this.opencodeManager.port,
-        path: `/session/${sessionId}/message`,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Content-Length': Buffer.byteLength(postData)
-        }
-      }, (res) => {
-        let data = '';
-        res.on('data', (chunk) => data += chunk);
-        res.on('end', () => {
-          try {
-            resolve(JSON.parse(data));
-          } catch (e) {
-            reject(new Error('Invalid response from OpenCode'));
-          }
-        });
-      });
-
-      req.on('error', reject);
-      req.write(postData);
-      req.end();
-    });
+    const result = this._sendViaCLI(sessionId, text);
+    if (result.status === 'completed') {
+      return { id: sessionId, status: 'completed', response: result.response };
+    }
+    // On timeout, fall back to polling for completion
+    if (result.status === 'running') {
+      return this.waitForSessionCompletion(sessionId);
+    }
+    throw new Error(result.error || 'sendPrompt failed');
   }
 
   async sendPromptAsync(sessionId, text, config = {}) {
-    return new Promise((resolve, reject) => {
-      const parts = [{ type: 'text', text }];
-
-      // If skill references are configured, inject them as context
-      if (config.skillRefs && config.skillRefs.length > 0) {
-        const skillContext = config.skillRefs
-          .map(s => `[Using skill: ${s}]`)
-          .join('\n');
-        // Prepend skill references as a synthetic text part (before the main prompt)
-        parts.unshift({ type: 'text', text: skillContext });
-      }
-
-      const body = { parts };
-
-      // Pass tools configuration (enable/disable specific tools/plugins)
-      if (config.tools && Object.keys(config.tools).length > 0) {
-        body.tools = config.tools;
-      }
-
-      // If model is specified per-prompt, pass it through
-      if (config.model) {
-        body.model = config.model;
-      }
-
-      const postData = JSON.stringify(body);
-
-      const req = http.request({
-        hostname: 'localhost',
-        port: this.opencodeManager.port,
-        path: `/session/${sessionId}/prompt_async`,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Content-Length': Buffer.byteLength(postData)
-        }
-      }, (res) => {
-        let data = '';
-        res.on('data', (chunk) => data += chunk);
-        res.on('end', () => {
-          // Check the initial prompt_async response for token signals
-          const tokenMonitor = this.opencodeManager.tokenMonitor;
-          const hit = tokenMonitor.inspectHttpResponse(res, data);
-          if (hit) {
-            this._handleTokenExhaustion(tokenMonitor.state, { statusCode: res.statusCode, body: data });
-          }
-
-          try {
-            const response = JSON.parse(data);
-            // For async, we need to poll for completion
-            this.waitForSessionCompletion(sessionId)
-              .then(resolve)
-              .catch(reject);
-          } catch (e) {
-            reject(new Error('Invalid response from OpenCode'));
-          }
-        });
-      });
-
-      req.on('error', reject);
-      req.write(postData);
-      req.end();
-    });
+    const result = this._sendViaCLI(sessionId, text, config);
+    if (result.status === 'completed') {
+      return { id: sessionId, status: 'completed', response: result.response };
+    }
+    // On timeout, fall back to polling for completion
+    if (result.status === 'running') {
+      return this.waitForSessionCompletion(sessionId);
+    }
+    throw new Error(result.error || 'sendPromptAsync failed');
   }
 
   async waitForSessionCompletion(sessionId, maxWaitMs = 300000) {

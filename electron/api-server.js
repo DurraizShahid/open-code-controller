@@ -186,6 +186,8 @@ class ApiServer {
       // ---- Prompts (direct, bypass queue) ----
       ['/api/prompts',             'POST', this._handlePromptsSend],
       ['/api/prompts/batch',       'POST', this._handlePromptsBatch],
+      ['/api/prompts/async',       'POST', this._handlePromptsAsync],
+      ['/api/prompts/async/:index','GET',  this._handlePromptsAsyncResult],
       ['/api/prompts/:sessionId',  'GET',  this._handlePromptsResult],
 
       // ---- Templates ----
@@ -616,6 +618,83 @@ class ApiServer {
       return jsonError(res, 'NOT_FOUND', `No result found for session ${sessionId}`, 404);
     }
     json(res, found);
+  }
+
+  async _handlePromptsAsync(req, res, params, body) {
+    // Enqueue a prompt and return immediately — the queue processes it asynchronously.
+    if (!this.promptQueue) {
+      return jsonError(res, 'SERVICE_UNAVAILABLE', 'Queue not available', 503);
+    }
+    if (!body || typeof body.text !== 'string' || body.text.trim().length === 0) {
+      return jsonError(res, 'VALIDATION_ERROR', 'Body must contain a non-empty "text" field', 422);
+    }
+
+    const promptEntry = {
+      text: body.text,
+      agent: body.agent || null,
+      model: body.model || null,
+      tools: body.tools || null,
+      skillRefs: body.skillRefs || null,
+      retries: body.retries ?? 2,
+      directory: body.directory || null,
+    };
+
+    this.promptQueue.addPrompts([promptEntry]);
+    const queueIndex = this.promptQueue.getLength() - 1;
+
+    // Auto-start the queue if it's not already running
+    if (!this.promptQueue.isRunning && !this.promptQueue.isPaused) {
+      // Fire and forget — start processing in background
+      this.promptQueue.start().catch((err) => {
+        console.error('[ApiServer] Queue auto-start failed:', err.message);
+      });
+    }
+
+    // Return immediately with the queue position for tracking
+    json(res, {
+      success: true,
+      queueIndex,
+      queueLength: this.promptQueue.getLength(),
+      isRunning: this.promptQueue.isRunning,
+    }, 201);
+  }
+
+  async _handlePromptsAsyncResult(req, res, params) {
+    if (!this.promptQueue) {
+      return jsonError(res, 'SERVICE_UNAVAILABLE', 'Queue not available', 503);
+    }
+    const index = parseInt(params.index, 10);
+    if (isNaN(index) || index < 0) {
+      return jsonError(res, 'VALIDATION_ERROR', 'Index must be a non-negative integer', 422);
+    }
+
+    const results = this.promptQueue.results || [];
+
+    // If the prompt hasn't been processed yet, return the queue status
+    if (index >= results.length) {
+      // Check if it's queued or currently being processed
+      if (index < this.promptQueue.getLength()) {
+        const isCurrent = index === this.promptQueue.currentIndex;
+        json(res, {
+          status: isCurrent ? 'processing' : 'queued',
+          queueIndex: index,
+          currentIndex: this.promptQueue.currentIndex,
+          queueLength: this.promptQueue.getLength(),
+          isRunning: this.promptQueue.isRunning,
+        });
+        return;
+      }
+      return jsonError(res, 'NOT_FOUND', `No prompt at index ${index}`, 404);
+    }
+
+    const result = results[index];
+    json(res, {
+      status: result.status,
+      queueIndex: index,
+      sessionId: result.sessionId,
+      error: result.error || null,
+      completedAt: result.endTime || null,
+    });
   }
 
   // -----------------------------------------------------------------------

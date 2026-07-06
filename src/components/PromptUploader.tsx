@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { TemplateManager } from './TemplateManager';
 import { SkillsPluginsPanel, type QueueConfig } from './SkillsPluginsPanel';
+import { Plus, Upload, FileText, Layers, X, Sparkles, Puzzle } from 'lucide-react';
 
 interface PromptItem {
   text: string;
@@ -127,24 +128,37 @@ export function PromptUploader({ onAdd }: PromptUploaderProps) {
     setTextInput(prev => prev ? `${prev}\n\n${rendered}` : rendered);
   };
 
+  const hasConfig = queueConfig.agent || queueConfig.model || (queueConfig.skillRefs?.length > 0);
+
   return (
     <div>
-      <div className="flex justify-between items-center mb-4">
-        <h2 className="text-xl font-semibold text-green-400">Add Prompts</h2>
+      {/* Header */}
+      <div className="flex items-center justify-between mb-5">
+        <div className="flex items-center gap-2.5">
+          <div className="size-7 rounded-md bg-primary/15 flex items-center justify-center">
+            <FileText className="size-3.5 text-primary" />
+          </div>
+          <h2 className="text-base font-semibold">Add Prompts</h2>
+        </div>
         <div className="flex gap-2">
           <Button
             onClick={() => setShowSkillsPlugins(!showSkillsPlugins)}
-            variant={(showSkillsPlugins || queueConfig.agent || queueConfig.model || queueConfig.skillRefs?.length) ? 'default' : 'outline'}
+            variant={(showSkillsPlugins || hasConfig) ? 'default' : 'outline'}
             size="sm"
+            className="gap-1.5"
           >
-            Skills & Plugins
+            <Puzzle className="size-3.5" />
+            Skills
+            {hasConfig && <Badge variant="secondary" className="ml-0.5 text-[10px] px-1 py-0 h-4">on</Badge>}
           </Button>
           <Button
             onClick={() => setShowTemplates(!showTemplates)}
-            variant="outline"
+            variant={showTemplates ? 'default' : 'outline'}
             size="sm"
+            className="gap-1.5"
           >
-            {showTemplates ? 'Hide Templates' : 'Templates'}
+            <Layers className="size-3.5" />
+            {showTemplates ? 'Hide' : 'Templates'}
           </Button>
         </div>
       </div>
@@ -152,62 +166,83 @@ export function PromptUploader({ onAdd }: PromptUploaderProps) {
       <div className="space-y-4">
         {/* Skills & Plugins Configuration */}
         {showSkillsPlugins && (
-          <SkillsPluginsPanel
-            config={queueConfig}
-            onChange={setQueueConfig}
-          />
+          <div className="animate-fade-in-down">
+            <SkillsPluginsPanel
+              config={queueConfig}
+              onChange={setQueueConfig}
+            />
+          </div>
         )}
 
         {/* Template Manager */}
         {showTemplates && (
-          <TemplateManager onApplyTemplate={handleApplyTemplate} />
+          <div className="animate-fade-in-down">
+            <TemplateManager onApplyTemplate={handleApplyTemplate} />
+          </div>
         )}
 
-        <div className="space-y-2">
-          <Label>
-            Enter prompts (separate with double newlines or numbered list)
+        {/* Text Input */}
+        <div className="space-y-1.5">
+          <Label className="text-xs font-medium text-muted-foreground">
+            Enter prompts <span className="font-normal">(separate with double newlines or numbered list)</span>
           </Label>
           <Textarea
             value={textInput}
             onChange={(e) => setTextInput(e.target.value)}
             placeholder="1. Create a REST API for user authentication&#10;&#10;2. Add input validation and error handling&#10;&#10;3. Write unit tests for the API endpoints"
-            className="min-h-40"
+            className="min-h-36 resize-y text-sm placeholder:text-muted-foreground/50"
           />
         </div>
 
-        <div className="flex gap-4">
-          <Button onClick={handleAddText}>
+        {/* Action buttons */}
+        <div className="flex gap-3">
+          <Button onClick={handleAddText} className="gap-1.5">
+            <Plus className="size-3.5" />
             Add to Queue
           </Button>
-          <Button onClick={handleFileUpload} variant="secondary">
+          <Button onClick={handleFileUpload} variant="secondary" className="gap-1.5">
+            <Upload className="size-3.5" />
             Upload File
           </Button>
         </div>
 
+        {/* Pending Prompts */}
         {prompts.length > 0 && (
-          <div className="mt-6">
-            <div className="flex justify-between items-center mb-2">
-              <h3 className="text-lg font-medium">Pending Prompts ({prompts.length})</h3>
-              <Button onClick={handleSubmitAll}>
+          <div className="mt-6 pt-4 border-t border-border/50 animate-fade-in-up">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2">
+                <Sparkles className="size-4 text-primary" />
+                <h3 className="text-sm font-medium">Pending Prompts</h3>
+                <Badge variant="outline" className="ml-1 text-xs">{prompts.length}</Badge>
+              </div>
+              <Button onClick={handleSubmitAll} size="sm" className="gap-1.5">
+                <Plus className="size-3.5" />
                 Add All to Queue
               </Button>
             </div>
             
-            <div className="space-y-2 max-h-60 overflow-y-auto">
+            <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
               {prompts.map((prompt, index) => (
-                <Card key={index} size="sm">
-                  <CardContent className="flex justify-between items-start gap-4">
-                    <p className="text-sm flex-1 whitespace-pre-wrap">
+                <Card
+                  key={index}
+                  size="sm"
+                  className="animate-fade-in-up group/card hover:bg-muted/50 transition-colors"
+                  style={{ animationDelay: `${index * 40}ms` }}
+                >
+                  <CardContent className="flex items-start justify-between gap-3 py-3">
+                    <p className="text-xs flex-1 leading-relaxed text-foreground/80">
                       {prompt.text.substring(0, 200)}
-                      {prompt.text.length > 200 && '...'}
+                      {prompt.text.length > 200 && (
+                        <span className="text-muted-foreground">...</span>
+                      )}
                     </p>
                     <Button
                       onClick={() => handleRemovePrompt(index)}
                       variant="ghost"
-                      size="sm"
-                      className="text-destructive hover:text-destructive shrink-0"
+                      size="xs"
+                      className="shrink-0 text-muted-foreground opacity-0 group-hover/card:opacity-100 transition-opacity hover:text-destructive"
                     >
-                      Remove
+                      <X className="size-3" />
                     </Button>
                   </CardContent>
                 </Card>

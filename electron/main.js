@@ -1,14 +1,17 @@
-const { app, BrowserWindow, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, dialog, nativeTheme } = require('electron');
 const path = require('path');
 const { OpenCodeManager } = require('./opencode-manager');
 const { PromptQueue } = require('./queue');
 const { TemplateEngine } = require('./template-engine');
 const { VpnManager } = require('./vpn-manager');
 const { ApiServer } = require('./api-server');
+const { StaticServer } = require('./static-server');
 
 let mainWindow;
 let vpnManager = null;
 let apiServer = null;
+let staticServer = null;
+let currentBaseUrl = null;
 const API_PORT = 4097;
 
 const opencodeManager = new OpenCodeManager();
@@ -94,6 +97,7 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1200,
     height: 800,
+    icon: path.join(__dirname, '../public/logo.svg'),
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -103,17 +107,109 @@ function createWindow() {
 
   // In dev, load from Next.js dev server
   if (process.env.NODE_ENV === 'development') {
-    mainWindow.loadURL('http://localhost:3000');
+    currentBaseUrl = 'http://localhost:3000';
+    mainWindow.loadURL(currentBaseUrl);
   } else {
+    // Production: use a local HTTP server to serve the static export.
+    // Next.js generates absolute paths (/_next/static/...) which break
+    // when loaded via file:// protocol. An HTTP server resolves them correctly.
+    loadProductionApp();
+  }
+
+  createAppMenu();
+}
+
+/**
+ * Create the native application menu with navigation and view controls.
+ */
+function createAppMenu() {
+  const template = [
+    {
+      label: 'File',
+      submenu: [
+        { role: 'quit' }
+      ],
+    },
+    {
+      label: 'Navigate',
+      submenu: [
+        {
+          label: 'Dashboard',
+          accelerator: 'CmdOrCtrl+1',
+          click: () => {
+            if (mainWindow && currentBaseUrl) {
+              mainWindow.loadURL(currentBaseUrl);
+            }
+          },
+        },
+        {
+          label: 'Sales Handoff',
+          accelerator: 'CmdOrCtrl+2',
+          click: () => {
+            if (mainWindow && currentBaseUrl) {
+              mainWindow.loadURL(`${currentBaseUrl}/sales-handoff-specialist`);
+            }
+          },
+        },
+      ],
+    },
+    {
+      label: 'View',
+      submenu: [
+        { role: 'reload' },
+        { role: 'forceReload' },
+        { role: 'toggleDevTools' },
+        { type: 'separator' },
+        { role: 'resetZoom' },
+        { role: 'zoomIn' },
+        { role: 'zoomOut' },
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+      ],
+    },
+  ];
+
+  const menu = Menu.buildFromTemplate(template);
+  Menu.setApplicationMenu(menu);
+}
+
+/**
+ * Start a static file server for the Next.js export output and load it
+ * in the Electron browser window.
+ */
+async function loadProductionApp() {
+  const outDir = path.join(__dirname, '..', 'out');
+  // Use port 0 to find a random available port (avoids conflicts)
+  staticServer = new StaticServer(outDir, 0);
+  try {
+    const port = await staticServer.start();
+    currentBaseUrl = `http://localhost:${port}`;
+    console.log(`[main] Static server started on ${currentBaseUrl}`);
+    mainWindow.loadURL(currentBaseUrl);
+  } catch (err) {
+    console.error('[main] Failed to start static server:', err.message);
+    // Fallback: try loading via file:// (CSS/JS will likely fail)
     mainWindow.loadFile(path.join(__dirname, '../out/index.html'));
   }
 }
 
+app.on('before-quit', () => {
+  stopStaticServer();
+});
+
 app.on('window-all-closed', () => {
   opencodeManager.stopServer();
   stopApiServer();
+  stopStaticServer();
   if (process.platform !== 'darwin') app.quit();
 });
+
+function stopStaticServer() {
+  if (staticServer) {
+    staticServer.stop();
+    staticServer = null;
+  }
+}
 
 // IPC Handlers
 ipcMain.handle('opencode:start-server', async (event, config) => {
@@ -121,6 +217,7 @@ ipcMain.handle('opencode:start-server', async (event, config) => {
     await opencodeManager.startServer(config);
     return { success: true };
   } catch (error) {
+    console.error('[main] Failed to start OpenCode server:', error.message);
     return { success: false, error: error.message };
   }
 });
@@ -270,6 +367,12 @@ ipcMain.handle('vpn:reconnect', async () => {
   if (!vpnManager) return { success: false, error: 'VPN not available' };
   const ok = await vpnManager.reconnect();
   return { success: ok };
+});
+
+// Theme (light/dark) — sync renderer preference to native window chrome
+ipcMain.handle('theme:set-source', async (event, source) => {
+  nativeTheme.themeSource = source;
+  return { success: true };
 });
 
 // Template Engine IPC Handlers

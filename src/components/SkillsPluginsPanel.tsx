@@ -13,6 +13,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { Puzzle, Bot, Cpu, Wrench, RefreshCw, Eye, EyeOff, Eraser } from 'lucide-react';
 
 export interface QueueConfig {
   agent: string | null;
@@ -96,12 +97,14 @@ export function SkillsPluginsPanel({ config, onChange }: SkillsPluginsPanelProps
   const hasConfig = config.agent || config.model || (config.tools && Object.keys(config.tools).length > 0) || (config.skillRefs && config.skillRefs.length > 0);
 
   return (
-    <div className="rounded-lg bg-muted p-4">
-      <div className="flex justify-between items-center mb-3">
+    <div className="rounded-lg bg-muted/70 p-4">
+      {/* Header */}
+      <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
-          <h3 className="text-md font-medium text-green-400">Skills & Plugins</h3>
+          <Puzzle className="size-4 text-primary" />
+          <h3 className="text-sm font-medium">Skills &amp; Plugins</h3>
           {hasConfig && (
-            <Badge variant="default" className="text-xs">configured</Badge>
+            <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">configured</Badge>
           )}
         </div>
         <div className="flex items-center gap-2">
@@ -113,36 +116,46 @@ export function SkillsPluginsPanel({ config, onChange }: SkillsPluginsPanelProps
               skillRefs: []
             })}
             variant="outline"
-            size="sm"
+            size="xs"
+            className="gap-1 text-muted-foreground"
             title="Clear all skills/plugins config"
           >
+            <Eraser className="size-3" />
             Clear
           </Button>
           <Button
             onClick={() => setExpanded(!expanded)}
             variant="default"
             size="sm"
+            className="gap-1.5"
           >
+            {expanded ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
             {expanded ? 'Collapse' : 'Configure'}
           </Button>
         </div>
       </div>
 
       {expanded && (
-        <div className="space-y-4">
+        <div className="space-y-4 animate-fade-in-down">
           {loading ? (
-            <div className="text-sm text-muted-foreground">Loading available agents, skills, and tools...</div>
+            <div className="flex items-center gap-2 text-xs text-muted-foreground py-4">
+              <RefreshCw className="size-3.5 animate-spin" />
+              Loading available agents, skills, and tools...
+            </div>
           ) : (
             <>
               {/* Agent Selection */}
-              <div className="space-y-2">
-                <Label>Agent</Label>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
+                  <Bot className="size-3" />
+                  Agent
+                </Label>
                 {agents.length > 0 ? (
                   <Select
                     value={config.agent || ''}
                     onValueChange={handleAgentChange}
                   >
-                    <SelectTrigger className="w-full">
+                    <SelectTrigger className="w-full h-8 text-xs">
                       <SelectValue placeholder="Default agent" />
                     </SelectTrigger>
                     <SelectContent>
@@ -158,45 +171,50 @@ export function SkillsPluginsPanel({ config, onChange }: SkillsPluginsPanelProps
                     value={config.agent || ''}
                     onChange={(e) => handleAgentChange(e.target.value)}
                     placeholder="Agent name (e.g., build, plan)"
+                    className="h-8 text-xs"
                   />
                 )}
               </div>
 
               {/* Model Override */}
-              <div className="space-y-2">
-                <Label>
-                  Model <span className="text-muted-foreground font-normal">(override, optional)</span>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
+                  <Cpu className="size-3" />
+                  Model <span className="font-normal text-muted-foreground/60">(override, optional)</span>
                 </Label>
                 <Input
                   type="text"
                   value={config.model || ''}
                   onChange={(e) => handleModelChange(e.target.value)}
                   placeholder="e.g., anthropic/claude-3-5-sonnet-20241022"
+                  className="h-8 text-xs"
                 />
               </div>
 
               {/* Skills Selection */}
               {skills.length > 0 && (
-                <div className="space-y-2">
-                  <Label>
-                    Skills <span className="text-muted-foreground font-normal">(reference in prompts)</span>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
+                    <Puzzle className="size-3" />
+                    Skills <span className="font-normal text-muted-foreground/60">(reference in prompts)</span>
                   </Label>
-                  <div className="space-y-1 max-h-32 overflow-y-auto">
+                  <div className="space-y-1 max-h-32 overflow-y-auto pr-1">
                     {skills.map((skill) => {
                       const enabled = config.skillRefs?.includes(skill) || false;
                       return (
-                        <label key={skill} className="flex items-center gap-2 cursor-pointer">
+                        <label key={skill} className="flex items-center gap-2.5 cursor-pointer rounded-md px-2 py-1.5 hover:bg-muted/80 transition-colors">
                           <Checkbox
                             checked={enabled}
                             onCheckedChange={(checked: boolean) => handleSkillToggle(skill, checked)}
+                            className="size-3.5"
                           />
-                          <span className="text-sm">{skill}</span>
+                          <span className="text-xs">{skill}</span>
                         </label>
                       );
                     })}
                   </div>
                   {config.skillRefs && config.skillRefs.length > 0 && (
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-[11px] text-muted-foreground/70">
                       Skill references will be injected as context before each prompt
                     </p>
                   )}
@@ -205,27 +223,29 @@ export function SkillsPluginsPanel({ config, onChange }: SkillsPluginsPanelProps
 
               {/* Tools / Plugins Toggle */}
               {toolIds.length > 0 && (
-                <div className="space-y-2">
-                  <Label>
-                    Tools & Plugins <span className="text-muted-foreground font-normal">(enable/disable)</span>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
+                    <Wrench className="size-3" />
+                    Tools &amp; Plugins
                   </Label>
-                  <div className="space-y-1 max-h-40 overflow-y-auto">
+                  <div className="space-y-1 max-h-40 overflow-y-auto pr-1">
                     {toolIds.map((toolId) => {
                       const tools = config.tools || {};
                       // Show all tools; if not explicitly set, default to enabled
                       const enabled = toolId in tools ? tools[toolId] : true;
                       return (
-                        <label key={toolId} className="flex items-center gap-2 cursor-pointer">
+                        <label key={toolId} className="flex items-center gap-2.5 cursor-pointer rounded-md px-2 py-1.5 hover:bg-muted/80 transition-colors">
                           <Checkbox
                             checked={enabled}
                             onCheckedChange={(checked: boolean) => handleToolToggle(toolId, checked)}
+                            className="size-3.5"
                           />
-                          <span className="text-sm">{toolId}</span>
+                          <span className="text-xs">{toolId}</span>
                         </label>
                       );
                     })}
                   </div>
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-[11px] text-muted-foreground/70">
                     Disable a tool to prevent the agent from using it
                   </p>
                 </div>
@@ -236,7 +256,9 @@ export function SkillsPluginsPanel({ config, onChange }: SkillsPluginsPanelProps
                 onClick={fetchData}
                 variant="outline"
                 size="sm"
+                className="gap-1.5 text-xs"
               >
+                <RefreshCw className="size-3.5" />
                 Refresh from server
               </Button>
             </>
@@ -246,14 +268,30 @@ export function SkillsPluginsPanel({ config, onChange }: SkillsPluginsPanelProps
 
       {/* Summary when collapsed */}
       {!expanded && hasConfig && (
-        <div className="text-xs text-muted-foreground space-y-1">
-          {config.agent && <p>Agent: <span className="text-foreground">{config.agent}</span></p>}
-          {config.model && <p>Model: <span className="text-foreground">{config.model}</span></p>}
+        <div className="text-xs text-muted-foreground space-y-0.5 mt-1">
+          {config.agent && (
+            <span className="flex items-center gap-1">
+              <Bot className="size-3 text-primary/60" />
+              Agent: <span className="text-foreground">{config.agent}</span>
+            </span>
+          )}
+          {config.model && (
+            <span className="flex items-center gap-1">
+              <Cpu className="size-3 text-primary/60" />
+              Model: <span className="text-foreground">{config.model}</span>
+            </span>
+          )}
           {config.skillRefs && config.skillRefs.length > 0 && (
-            <p>Skills: <span className="text-foreground">{config.skillRefs.join(', ')}</span></p>
+            <span className="flex items-center gap-1">
+              <Puzzle className="size-3 text-primary/60" />
+              Skills: <span className="text-foreground">{config.skillRefs.join(', ')}</span>
+            </span>
           )}
           {config.tools && Object.keys(config.tools).length > 0 && (
-            <p>Tools configured: <span className="text-foreground">{Object.keys(config.tools).length}</span></p>
+            <span className="flex items-center gap-1">
+              <Wrench className="size-3 text-primary/60" />
+              Tools: <span className="text-foreground">{Object.keys(config.tools).length} configured</span>
+            </span>
           )}
         </div>
       )}

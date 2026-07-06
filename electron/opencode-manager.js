@@ -1,5 +1,7 @@
 const { spawn } = require('child_process');
 const http = require('http');
+const path = require('path');
+const fs = require('fs');
 const { TokenMonitor } = require('./token-monitor');
 
 class OpenCodeManager {
@@ -9,6 +11,96 @@ class OpenCodeManager {
     this.isRunning = false;
     this.projectPath = null;
     this.tokenMonitor = new TokenMonitor();
+    this.binaryPath = process.env.OPENCODE_CLI_PATH || 'opencode'; // Env override or default PATH lookup
+  }
+
+  /**
+   * Verify that the opencode binary is available on the system PATH
+   * (or at the configured binaryPath). Throws with a clear message if not found.
+   *
+   * On Windows, npm global installs create a .cmd wrapper that spawn()
+   * cannot execute directly (ENOENT). This method resolves the real .exe
+   * path and stores it in this.binaryPath so the subsequent spawn works.
+   */
+  async detectBinary() {
+    // If the user explicitly set OPENCODE_CLI_PATH, use it directly without PATH lookup
+    if (process.env.OPENCODE_CLI_PATH) {
+      const explicitPath = process.env.OPENCODE_CLI_PATH;
+      if (fs.existsSync(explicitPath)) {
+        this.binaryPath = explicitPath;
+        console.log(`[OpenCodeManager] Using explicit OPENCODE_CLI_PATH: ${explicitPath}`);
+        return explicitPath;
+      }
+      console.warn(`[OpenCodeManager] OPENCODE_CLI_PATH set but not found: ${explicitPath}. Falling back to PATH lookup.`);
+    }
+
+    const { execFile } = require('child_process');
+    return new Promise((resolve) => {
+      // Use where.exe on Windows, `which` on Linux/macOS.
+      // Use the full .exe name to avoid PowerShell alias collision with Where-Object.
+      const cmd = process.platform === 'win32' ? 'where.exe' : 'which';
+      execFile(cmd, [this.binaryPath], { timeout: 5000 }, (error, stdout) => {
+        if (!error && stdout) {
+          const lines = stdout.toString().trim().split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+          if (lines.length > 0) {
+            let resolvedPath = lines[0];
+            if (process.platform === 'win32') {
+              // On Windows npm creates .cmd shims. spawn() cannot execute
+              // .cmd / .bat files directly without shell:true. Find the real .exe.
+              const exeEntry = lines.find(l => /\.exe$/i.test(l));
+              if (exeEntry) {
+                resolvedPath = exeEntry;
+              } else {
+                // No .exe in `where` output — resolve from .cmd wrapper path.
+                const cmdEntry = lines.find(l => /\.cmd$/i.test(l));
+                if (cmdEntry) {
+                  const dir = path.dirname(cmdEntry);
+                  const candidate = path.join(dir, 'node_modules', 'opencode-ai', 'bin', 'opencode.exe');
+                  if (fs.existsSync(candidate)) {
+                    resolvedPath = candidate;
+                  }
+                }
+              }
+            }
+            if (fs.existsSync(resolvedPath)) {
+              this.binaryPath = resolvedPath;
+              console.log(`[OpenCodeManager] Found opencode at: ${resolvedPath}`);
+              return resolve(resolvedPath);
+            }
+          }
+        }
+
+        // Fallback: check common install locations on Windows
+        if (process.platform === 'win32') {
+          const candidates = [
+            path.join(process.env.LOCALAPPDATA || '', 'scoop', 'apps', 'opencode', 'current', 'opencode.exe'),
+            path.join(process.env.USERPROFILE || '', 'scoop', 'apps', 'opencode', 'current', 'opencode.exe'),
+            path.join(process.env.ProgramFiles || '', 'OpenCode', 'opencode.exe'),
+            path.join(process.env['ProgramFiles(x86)'] || '', 'OpenCode', 'opencode.exe'),
+            path.join(process.env.APPDATA || '', 'npm', 'node_modules', 'opencode-ai', 'bin', 'opencode.exe'),
+          ].filter(Boolean);
+          for (const candidate of candidates) {
+            if (fs.existsSync(candidate)) {
+              this.binaryPath = candidate;
+              console.log(`[OpenCodeManager] Found opencode at fallback path: ${candidate}`);
+              return resolve(candidate);
+            }
+          }
+        }
+
+        // Binary not found — surface actionable message
+        const installGuide =
+          process.platform === 'win32'
+            ? 'Install it via "scoop install opencode", "choco install opencode", or "npm install -g opencode-ai". '
+            + 'Then restart the app.'
+            : 'Install it via "npm install -g opencode-ai", "brew install anomalyco/tap/opencode", '
+            + 'or the install script at https://opencode.ai/install.';
+        console.warn(`[OpenCodeManager] opencode binary not found on PATH. ${installGuide}`);
+        reject(new Error(
+          `OpenCode CLI binary "${this.binaryPath}" not found. ${installGuide}`
+        ));
+      });
+    });
   }
 
   async startServer(config = {}) {
@@ -19,7 +111,17 @@ class OpenCodeManager {
     this.port = config.port || 4096;
     this.projectPath = config.projectPath;
 
+    // Allow overriding binary path via config
+    if (config.binaryPath) {
+      this.binaryPath = config.binaryPath;
+    }
+
+    // Check that the binary exists before trying to spawn
+    await this.detectBinary();
+
     return new Promise((resolve, reject) => {
+      let settled = false;
+
       const args = ['serve', '--port', this.port.toString()];
       
       if (config.hostname) {
@@ -31,7 +133,7 @@ class OpenCodeManager {
         options.cwd = this.projectPath;
       }
 
-      this.serverProcess = spawn('opencode', args, options);
+      this.serverProcess = spawn(this.binaryPath, args, options);
 
       this.serverProcess.stdout.on('data', (data) => {
         const output = data.toString();
@@ -40,6 +142,7 @@ class OpenCodeManager {
         // Check if server is ready
         if (output.includes('listening') || output.includes('started')) {
           this.isRunning = true;
+          settled = true;
           resolve();
         }
       });
@@ -53,18 +156,28 @@ class OpenCodeManager {
 
       this.serverProcess.on('error', (error) => {
         this.isRunning = false;
+        settled = true;
         reject(error);
       });
 
       this.serverProcess.on('close', (code) => {
         this.isRunning = false;
         this.serverProcess = null;
+        if (!settled) {
+          settled = true;
+          if (code !== null && code !== 0) {
+            reject(new Error(`OpenCode process exited with code ${code}`));
+          } else if (code === 0) {
+            reject(new Error('OpenCode process exited unexpectedly without starting'));
+          }
+        }
       });
 
       // Timeout after 10 seconds
       setTimeout(() => {
-        if (!this.isRunning) {
+        if (!settled && !this.isRunning) {
           this.stopServer();
+          settled = true;
           reject(new Error('Server startup timeout'));
         }
       }, 10000);

@@ -10,6 +10,9 @@ import { ServerPanel } from '@/components/ServerPanel';
 import { PromptUploader } from '@/components/PromptUploader';
 import { QueueManager } from '@/components/QueueManager';
 import { ResultsViewer } from '@/components/ResultsViewer';
+import ProjectsPanel from '@/components/ProjectsPanel';
+import { RefreshCw, Shield, AlertTriangle, AlertOctagon, Wifi, WifiOff, Notebook, FolderKanban } from 'lucide-react';
+import { SalesHandoffPanel } from '@/app/sales-handoff-specialist/page';
 
 export default function Home() {
   const [serverStatus, setServerStatus] = useState<any>(null);
@@ -90,197 +93,300 @@ export default function Home() {
     }, 3000);
   };
 
-  return (
-    <div className="min-h-screen bg-background text-foreground p-6">
-      {/* Global Token Exhaustion Banner */}
-      {tokenState === 'exhausted' && (
-        <Alert variant="destructive" className="mb-6">
-          <div className="flex flex-col gap-3">
-            <div>
-              <AlertTitle className="text-destructive">API Token Quota Exhausted</AlertTitle>
-              <AlertDescription>
-                OpenCode&apos;s API token quota has been reached. The queue has been automatically paused
-                to prevent further failures.
-              </AlertDescription>
+  const serverDotClass = serverStatus?.isRunning
+    ? 'status-dot status-dot--running'
+    : 'status-dot status-dot--stopped';
 
-              {/* VPN auto-switch status */}
-              {vpnStatus?.installed && (
-                <div className="mt-2 rounded-lg bg-muted p-2 text-xs">
-                  {vpnStatus.switching ? (
-                    <p className="text-yellow-500">🔄 Switching VPN server…</p>
-                  ) : vpnStatus.connected ? (
-                    <p className="text-green-500">🔒 VPN connected — IP address changed</p>
-                  ) : (
-                    <p className="text-destructive">🔓 VPN disconnected
-                      <button
-                        onClick={handleSwitchVpn}
-                        className="ml-2 text-green-500 hover:text-green-400 underline"
-                      >
-                        Switch now
-                      </button>
+  return (
+    <div className="relative min-h-screen bg-background text-foreground">
+      {/* Animated background grid */}
+      <div className="fixed inset-0 bg-grid-pattern pointer-events-none" />
+
+      {/* Cyan glow orbs for depth */}
+      <div className="fixed top-[-200px] left-[-200px] w-[500px] h-[500px] rounded-full bg-primary/5 blur-[120px] pointer-events-none" />
+      <div className="fixed bottom-[-200px] right-[-200px] w-[400px] h-[400px] rounded-full bg-accent/5 blur-[100px] pointer-events-none" />
+
+      <div className="relative z-10 p-6 max-w-7xl mx-auto">
+        {/* ───── Token Exhaustion Banner ───── */}
+        {tokenState === 'exhausted' && (
+          <div className="mb-6 animate-fade-in-down">
+            <Alert variant="destructive" className="border-destructive/30 bg-destructive/5 glow-cyan-sm">
+              <div className="flex flex-col gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <AlertOctagon className="size-4 text-destructive" />
+                    <AlertTitle className="text-destructive">API Token Quota Exhausted</AlertTitle>
+                  </div>
+                  <AlertDescription className="mt-2">
+                    OpenCode&apos;s API token quota has been reached. The queue has been automatically paused
+                    to prevent further failures.
+                  </AlertDescription>
+
+                  {/* VPN auto-switch status */}
+                  {vpnStatus?.installed && (
+                    <div className="mt-3 rounded-lg bg-muted/80 p-3 text-xs space-y-1.5">
+                      {vpnStatus.switching ? (
+                        <p className="flex items-center gap-2 text-amber-400">
+                          <RefreshCw className="size-3 animate-spin" />
+                          Switching VPN server&hellip;
+                        </p>
+                      ) : vpnStatus.connected ? (
+                        <p className="flex items-center gap-2 text-green-400">
+                          <Shield className="size-3" />
+                          VPN connected &mdash; IP address changed
+                        </p>
+                      ) : (
+                        <p className="flex items-center gap-2 text-destructive">
+                          <Shield className="size-3" />
+                          VPN disconnected
+                          <button
+                            onClick={handleSwitchVpn}
+                            className="ml-auto text-green-400 hover:text-green-300 underline underline-offset-2"
+                          >
+                            Switch now
+                          </button>
+                        </p>
+                      )}
+                      {vpnStatus.lastError && (
+                        <p className="flex items-center gap-2 text-destructive/80">{vpnStatus.lastError}</p>
+                      )}
+                    </div>
+                  )}
+                  {!vpnStatus?.installed && (
+                    <p className="flex items-center gap-2 text-xs text-muted-foreground mt-2">
+                      <Shield className="size-3" />
+                      VPN auto-switch unavailable &mdash; Proton VPN not detected.
                     </p>
                   )}
-                  {vpnStatus.lastError && (
-                    <p className="text-destructive mt-1">VPN error: {vpnStatus.lastError}</p>
+
+                  {tokenDetail?.source && (
+                    <p className="text-xs text-destructive/60 mt-2 flex items-center gap-1">
+                      <AlertTriangle className="size-3" />
+                      Source: {tokenDetail.source}
+                      {tokenDetail.statusCode && ` (HTTP ${tokenDetail.statusCode})`}
+                      {tokenDetail.label && ` — ${tokenDetail.label}`}
+                    </p>
                   )}
                 </div>
-              )}
-              {!vpnStatus?.installed && (
-                <p className="text-xs text-muted-foreground mt-2">
-                  ℹ️ VPN auto-switch unavailable — Proton VPN not detected.
-                </p>
-              )}
-
-              {tokenDetail?.source && (
-                <p className="text-xs text-destructive/60 mt-1">
-                  Source: {tokenDetail.source}
-                  {tokenDetail.statusCode && ` (HTTP ${tokenDetail.statusCode})`}
-                  {tokenDetail.label && ` — ${tokenDetail.label}`}
-                </p>
-              )}
-            </div>
-            <div className="flex gap-3">
-              <Button onClick={handleResumeAfterTokenReset} size="sm">
-                Resume Queue
-              </Button>
-              {vpnStatus?.installed && !vpnStatus.switching && (
-                <Button
-                  onClick={handleSwitchVpn}
-                  variant="secondary"
-                  size="sm"
-                >
-                  {vpnStatus.connected ? 'Switch VPN Server' : 'Reconnect VPN'}
-                </Button>
-              )}
-            </div>
+                <div className="flex gap-3">
+                  <Button onClick={handleResumeAfterTokenReset} size="sm" className="gap-1.5">
+                    <RefreshCw className="size-3.5" />
+                    Resume Queue
+                  </Button>
+                  {vpnStatus?.installed && !vpnStatus.switching && (
+                    <Button
+                      onClick={handleSwitchVpn}
+                      variant="secondary"
+                      size="sm"
+                      className="gap-1.5"
+                    >
+                      <RefreshCw className="size-3.5" />
+                      {vpnStatus.connected ? 'Switch VPN Server' : 'Reconnect VPN'}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </Alert>
           </div>
-        </Alert>
-      )}
+        )}
 
-      {/* Token Warning Banner */}
-      {tokenState === 'warning' && (
-        <Alert className="mb-6">
-          <AlertTitle>API Token Warning</AlertTitle>
-          <AlertDescription>
-            API usage limits are being approached. The queue will be paused automatically
-            if tokens become exhausted.
-          </AlertDescription>
-        </Alert>
-      )}
+        {/* ───── Token Warning Banner ───── */}
+        {tokenState === 'warning' && (
+          <div className="mb-6 animate-fade-in-down">
+            <Alert className="border-amber-500/30 bg-amber-500/5">
+              <div className="flex items-center gap-2 mb-1">
+                <AlertTriangle className="size-4 text-amber-400" />
+                <AlertTitle>API Token Warning</AlertTitle>
+              </div>
+              <AlertDescription className="ml-6">
+                API usage limits are being approached. The queue will be paused automatically
+                if tokens become exhausted.
+              </AlertDescription>
+            </Alert>
+          </div>
+        )}
 
-      <header className="mb-8">
-        <h1 className="text-3xl font-bold text-green-400">OpenCode Controller</h1>
-        <p className="text-muted-foreground mt-2">Automate your AI coding workflows</p>
-      </header>
+        {/* ───── Header ───── */}
+        <header className="mb-8 relative animate-fade-in">
+          <div className="flex items-start justify-between gap-3 mb-2">
+            <div className="flex items-center gap-3">
+              <div className="size-9 rounded-lg bg-primary/15 flex items-center justify-center ring-1 ring-primary/20 p-1.5">
+                <img src="/logo.svg" alt="OpenCode Controller" className="size-full" />
+              </div>
+              <div>
+                <h1 className="text-2xl font-semibold tracking-tight">OpenCode Controller</h1>
+                <p className="text-sm text-muted-foreground">Automate your AI coding workflows</p>
+              </div>
+            </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left: Server & Config */}
-        <div className="lg:col-span-1 space-y-6">
-          <ServerPanel
-            status={serverStatus}
-            onStatusChange={setServerStatus}
-          />
+          </div>
+          {/* Accent line */}
+          <div className="mt-4 h-px bg-gradient-to-r from-primary/40 via-primary/20 to-transparent" />
+        </header>
 
-          {/* VPN Status Panel */}
-          {vpnStatus?.installed && (
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-green-400">Proton VPN</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <div className="flex items-center gap-2">
-                  {vpnStatus.switching ? (
-                    <span className="text-yellow-500 text-sm">🔄 Switching server…</span>
-                  ) : vpnStatus.connected ? (
-                    <>
-                      <span className="inline-block size-3 rounded-full bg-green-500" />
-                      <span className="text-sm text-green-500">Connected</span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="inline-block size-3 rounded-full bg-destructive" />
-                      <span className="text-sm text-destructive">Disconnected</span>
-                    </>
+        {/* ───── Main Grid ───── */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 stagger-1">
+          {/* Left: Server & Config */}
+          <div className="lg:col-span-1 space-y-6">
+            <ServerPanel
+              status={serverStatus}
+              onStatusChange={setServerStatus}
+            />
+
+            {/* VPN Status Panel */}
+            {vpnStatus?.installed && (
+              <Card className="card-cyan-glow overflow-hidden">
+                <CardHeader>
+                  <div className="flex items-center gap-2">
+                    <Shield className="size-4 text-primary" />
+                    <CardTitle className="text-sm font-medium text-foreground">Proton VPN</CardTitle>
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  <div className="flex items-center gap-2.5">
+                    {vpnStatus.switching ? (
+                      <>
+                        <RefreshCw className="size-4 text-amber-400 animate-spin" />
+                        <span className="text-sm text-amber-400">Switching server&hellip;</span>
+                      </>
+                    ) : vpnStatus.connected ? (
+                      <>
+                        <span className="status-dot status-dot--running" />
+                        <span className="text-sm text-green-400">Connected</span>
+                        <Badge variant="outline" className="ml-auto text-[10px] px-1.5 py-0 h-4">
+                          <Wifi className="size-2.5 mr-1" />
+                          Secure
+                        </Badge>
+                      </>
+                    ) : (
+                      <>
+                        <span className="status-dot status-dot--stopped" />
+                        <span className="text-sm text-destructive">Disconnected</span>
+                      </>
+                    )}
+                  </div>
+                  {vpnStatus.lastError && (
+                    <p className="text-xs text-destructive/80 flex items-center gap-1.5">
+                      <AlertTriangle className="size-3" />
+                      {vpnStatus.lastError}
+                    </p>
                   )}
-                </div>
-                {vpnStatus.lastError && (
-                  <p className="text-xs text-destructive">{vpnStatus.lastError}</p>
-                )}
-                <div className="flex gap-2">
-                  {!vpnStatus.switching && (
-                    <>
-                      {vpnStatus.connected ? (
-                        <Button
-                          onClick={handleSwitchVpn}
-                          variant="secondary"
-                          size="sm"
-                        >
-                          Switch Server
-                        </Button>
-                      ) : (
-                        <Button
-                          onClick={handleSwitchVpn}
-                          size="sm"
-                        >
-                          Reconnect
-                        </Button>
-                      )}
-                    </>
+                  {vpnStatus.adminChecked && !vpnStatus.hasAdminRights && (
+                    <p className="text-xs text-amber-400 flex items-center gap-1.5">
+                      <AlertTriangle className="size-3" />
+                      VPN operations require running as Administrator
+                    </p>
                   )}
-                  {vpnStatus.switching && (
-                    <span className="text-xs text-yellow-500">Switching…</span>
-                  )}
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  Auto-switches when API tokens are exhausted
-                </p>
-              </CardContent>
-            </Card>
-          )}
-        </div>
-
-        {/* Right: Main Content */}
-        <div className="lg:col-span-2">
-          <Tabs value={activeTab} onValueChange={setActiveTab}>
-            <TabsList className="w-full mb-4">
-              <TabsTrigger value="prompts" className="flex-1">
-                Add Prompts
-              </TabsTrigger>
-              <TabsTrigger value="queue" className="flex-1">
-                Queue ({queueStatus?.total || 0})
-              </TabsTrigger>
-              <TabsTrigger value="results" className="flex-1">
-                Results ({queueStatus?.results?.length || 0})
-              </TabsTrigger>
-            </TabsList>
-
-            <TabsContent value="prompts">
-              <Card>
-                <CardContent className="p-6">
-                  <PromptUploader onAdd={handleAddPrompts} />
+                  <div className="flex gap-2 pt-1">
+                    {!vpnStatus.switching && vpnStatus.hasAdminRights && (
+                      <>
+                        {vpnStatus.connected ? (
+                          <Button
+                            onClick={handleSwitchVpn}
+                            variant="secondary"
+                            size="sm"
+                            className="gap-1.5"
+                          >
+                            <RefreshCw className="size-3.5" />
+                            Switch Server
+                          </Button>
+                        ) : (
+                          <Button
+                            onClick={handleSwitchVpn}
+                            size="sm"
+                            className="gap-1.5"
+                          >
+                            <RefreshCw className="size-3.5" />
+                            Reconnect
+                          </Button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                  <p className="text-xs text-muted-foreground flex items-center gap-1.5">
+                    <Shield className="size-3" />
+                    Auto-switches when API tokens are exhausted
+                  </p>
                 </CardContent>
               </Card>
-            </TabsContent>
+            )}
+          </div>
 
-            <TabsContent value="queue">
-              <Card>
-                <CardContent className="p-6">
-                  <QueueManager
-                    status={queueStatus}
-                    onStatusChange={setQueueStatus}
-                  />
-                </CardContent>
-              </Card>
-            </TabsContent>
+          {/* Right: Main Content */}
+          <div className="lg:col-span-2">
+            <Tabs value={activeTab} onValueChange={setActiveTab}>
+              <TabsList className="w-full mb-5 bg-muted/80 backdrop-blur-sm">
+                <TabsTrigger value="prompts" className="flex-1 data-active:glow-cyan-sm">
+                  Add Prompts
+                </TabsTrigger>
+                <TabsTrigger value="queue" className="flex-1 data-active:glow-cyan-sm">
+                  Queue
+                  {queueStatus?.total > 0 && (
+                    <span className="ml-1.5 inline-flex items-center justify-center size-4 rounded-full bg-primary/20 text-primary text-[10px] font-medium">
+                      {queueStatus.total}
+                    </span>
+                  )}
+                </TabsTrigger>
+                <TabsTrigger value="results" className="flex-1 data-active:glow-cyan-sm">
+                  Results
+                  {queueStatus?.results?.length > 0 && (
+                    <span className="ml-1.5 inline-flex items-center justify-center size-4 rounded-full bg-primary/20 text-primary text-[10px] font-medium">
+                      {queueStatus.results.length}
+                    </span>
+                  )}
+                </TabsTrigger>
+                <TabsTrigger value="projects" className="flex-1 data-active:glow-cyan-sm">
+                  <FolderKanban className="size-3.5 mr-1" />
+                  Projects
+                </TabsTrigger>
+                <TabsTrigger value="sales-handoff" className="flex-1 data-active:glow-cyan-sm">
+                  <Notebook className="size-3.5 mr-1" />
+                  Sales Handoff
+                </TabsTrigger>
+              </TabsList>
 
-            <TabsContent value="results">
-              <Card>
-                <CardContent className="p-6">
-                  <ResultsViewer results={queueStatus?.results || []} />
-                </CardContent>
-              </Card>
-            </TabsContent>
-          </Tabs>
+              <TabsContent value="prompts" className="animate-fade-in">
+                <Card className="card-cyan-glow">
+                  <CardContent className="p-6">
+                    <PromptUploader onAdd={handleAddPrompts} />
+                  </CardContent>
+                </Card>
+              </TabsContent>
+
+              <TabsContent value="queue" className="animate-fade-in">
+                <Card className="card-cyan-glow">
+                  <CardContent className="p-6">
+                    <QueueManager
+                      status={queueStatus}
+                      onStatusChange={setQueueStatus}
+                    />
+                  </CardContent>
+                </Card>
+              </TabsContent>
+
+              <TabsContent value="results" className="animate-fade-in">
+                <Card className="card-cyan-glow">
+                  <CardContent className="p-6">
+                    <ResultsViewer results={queueStatus?.results || []} />
+                  </CardContent>
+                </Card>
+              </TabsContent>
+              <TabsContent value="projects" className="animate-fade-in">
+                <Card className="card-cyan-glow">
+                  <CardContent className="p-6">
+                    <ProjectsPanel />
+                  </CardContent>
+                </Card>
+              </TabsContent>
+              <TabsContent value="sales-handoff" className="animate-fade-in">
+                <Card className="card-cyan-glow">
+                  <CardContent className="p-6">
+                    <SalesHandoffPanel />
+                  </CardContent>
+                </Card>
+              </TabsContent>
+            </Tabs>
+          </div>
         </div>
       </div>
     </div>
